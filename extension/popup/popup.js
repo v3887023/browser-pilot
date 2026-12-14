@@ -1,37 +1,66 @@
+const brandLogo = document.getElementById('brand-logo');
 const statusPill = document.getElementById('status-pill');
 const portInput = document.getElementById('port-input');
 const tokenInput = document.getElementById('token-input');
 const toggleTokenBtn = document.getElementById('toggle-token-btn');
 const autoGroupInput = document.getElementById('autogroup-input');
-const errorBox = document.getElementById('error-box');
+const advancedSummary = document.getElementById('advanced-summary');
+const noticeBox = document.getElementById('notice-box');
 const saveBtn = document.getElementById('save-btn');
+const reconnectBtn = document.getElementById('reconnect-btn');
 const refreshBtn = document.getElementById('refresh-btn');
 const detachAllBtn = document.getElementById('detach-all-btn');
 const attachedCount = document.getElementById('attached-count');
 const attachedList = document.getElementById('attached-list');
+const versionLabel = document.getElementById('version-label');
 
 const STATUS_LABELS = {
-  connected: '已连接 Hub',
+  connected: '已连接待命',
   connecting: '连接中…',
   auth_error: 'Token 错误',
-  disconnected: '未连接',
+  disconnected: '等待客户端',
 };
 
 function renderStatus(res) {
   const wsStatus = res.wsStatus || 'disconnected';
-  statusPill.className = `pill ${wsStatus}`;
-  statusPill.textContent = STATUS_LABELS[wsStatus] || '未连接';
+  const tabs = Array.isArray(res.attachedTabs) ? res.attachedTabs : [];
 
-  if (res.lastError && wsStatus !== 'connected') {
-    errorBox.textContent = res.lastError;
-    errorBox.classList.remove('hidden');
-  } else {
-    errorBox.textContent = '';
-    errorBox.classList.add('hidden');
+  statusPill.className = `pill ${wsStatus}`;
+  statusPill.textContent = wsStatus === 'connected' && tabs.length > 0
+    ? `接管中 (${tabs.length})`
+    : (STATUS_LABELS[wsStatus] || '等待客户端');
+
+  if (brandLogo) {
+    if (wsStatus !== 'connected') {
+      brandLogo.src = '../icons/icon-48.png';
+    } else if (tabs.length > 0) {
+      brandLogo.src = '../icons/icon-active-48.png';
+    } else {
+      brandLogo.src = '../icons/icon-on-48.png';
+    }
   }
 
-  const tabs = Array.isArray(res.attachedTabs) ? res.attachedTabs : [];
+  if (advancedSummary) {
+    advancedSummary.textContent = res.paired
+      ? '高级设置（已自动配对本地 Token）'
+      : '高级设置（未配对，请先运行 npm run setup）';
+  }
+
+  if (versionLabel && res.version) {
+    versionLabel.textContent = `Browser Pilot v${res.version}`;
+  }
+
+  if (res.lastError && wsStatus !== 'connected') {
+    noticeBox.textContent = res.lastError;
+    noticeBox.className = `notice-box ${wsStatus === 'auth_error' ? 'error' : 'info'}`;
+  } else {
+    noticeBox.textContent = '';
+    noticeBox.className = 'notice-box hidden';
+  }
+
   attachedCount.textContent = String(tabs.length);
+  detachAllBtn.className = tabs.length > 0 ? 'btn-danger' : 'btn-link';
+  detachAllBtn.disabled = tabs.length === 0;
   attachedList.innerHTML = '';
 
   if (tabs.length === 0) {
@@ -48,6 +77,10 @@ function renderStatus(res) {
 
     const meta = document.createElement('div');
     meta.className = 'tab-meta';
+    meta.title = '点击切换到此标签页';
+    meta.addEventListener('click', async () => {
+      await chrome.runtime.sendMessage({ type: 'FOCUS_TAB', tabId: tab.tabId });
+    });
 
     const title = document.createElement('div');
     title.className = 'tab-title';
@@ -65,6 +98,7 @@ function renderStatus(res) {
     btn.className = 'btn-secondary';
     btn.textContent = '断开';
     btn.addEventListener('click', async () => {
+      btn.disabled = true;
       await chrome.runtime.sendMessage({ type: 'DETACH_TAB', tabId: tab.tabId });
       await loadStatus(false);
     });
@@ -86,6 +120,13 @@ async function loadStatus(populateFields = true) {
   renderStatus(res);
 }
 
+autoGroupInput.addEventListener('change', async () => {
+  await chrome.runtime.sendMessage({
+    type: 'SAVE_AUTO_GROUP',
+    autoGroup: autoGroupInput.checked,
+  });
+});
+
 toggleTokenBtn.addEventListener('click', () => {
   const isPwd = tokenInput.type === 'password';
   tokenInput.type = isPwd ? 'text' : 'password';
@@ -103,22 +144,41 @@ saveBtn.addEventListener('click', async () => {
       autoGroup: autoGroupInput.checked,
     });
     await new Promise((r) => setTimeout(r, 450));
-    await loadStatus(false);
+    await loadStatus(true);
   } finally {
     saveBtn.disabled = false;
     saveBtn.textContent = '保存并重连';
   }
 });
 
+reconnectBtn.addEventListener('click', async () => {
+  reconnectBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({ type: 'RECONNECT' });
+    await new Promise((r) => setTimeout(r, 400));
+    await loadStatus(false);
+  } finally {
+    reconnectBtn.disabled = false;
+  }
+});
+
 refreshBtn.addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'RECONNECT' });
-  await new Promise((r) => setTimeout(r, 350));
-  await loadStatus(false);
+  refreshBtn.disabled = true;
+  try {
+    await loadStatus(false);
+  } finally {
+    refreshBtn.disabled = false;
+  }
 });
 
 detachAllBtn.addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'DETACH_ALL' });
-  await loadStatus(false);
+  detachAllBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({ type: 'DETACH_ALL' });
+    await loadStatus(false);
+  } finally {
+    detachAllBtn.disabled = false;
+  }
 });
 
 document.addEventListener('DOMContentLoaded', async () => {

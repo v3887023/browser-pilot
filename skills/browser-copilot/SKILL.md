@@ -15,7 +15,7 @@ a smooth visual cursor overlay, and token-efficient `@eN` accessibility snapshot
 ## Core Speed Rules (Target: 2–4 Turns Total)
 
 1. **Tab policy (don't disturb user's existing tabs)**:
-   - By default, open a fresh tab with `browser_open_tab({ url, returnSnapshot: true })` (new tabs go into the dedicated `Copilot` group).
+   - By default, open a fresh tab with `browser_open_tab({ url, returnSnapshot: true })` (new tabs go into the dedicated `Pilot` group).
    - Only use `browser_list_tabs` + `browser_select_tab({ tabId, returnSnapshot: true })` when the user explicitly asks to inspect or operate an already-open tab (which leaves the user's tab in its existing group).
 2. **Do NOT probe all schema files one-by-one** — use the quick reference below directly (read only the specific `.json` schema if needed by your host).
 3. **Always combine action + snapshot**: pass `returnSnapshot: true` on `browser_open_tab`, `browser_select_tab`, `browser_click`, `browser_fill`, `browser_type`, `browser_press_key`, and `browser_batch`. Never spend a separate turn calling `browser_snapshot` right after an action.

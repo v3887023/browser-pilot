@@ -449,7 +449,7 @@ export async function scrollAction(params = {}) {
     const target = await resolveRefTarget(tabId, params.ref);
     await sendOverlayMessage(tabId, {
       action: 'showStatus',
-      text: `Browser Copilot 已滚动到 ${target.ref}`,
+      text: `Browser Pilot 已滚动到 ${target.ref}`,
       autoHideMs: 1800,
     });
   } else {

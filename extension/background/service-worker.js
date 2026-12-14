@@ -11,6 +11,7 @@ import {
   detachTab,
   getAttachedTabIds,
   handleDebuggerEvent,
+  isCopilotFaviconUrl,
   isTabDetaching,
   markTabDetaching,
   registerOverlayPort,
@@ -251,7 +252,9 @@ async function ensureConnected(forceReconnect = false) {
       const authFailed = event.code === 1008 || event.code === 4001;
       await setWsStatus(
         authFailed ? 'auth_error' : 'disconnected',
-        authFailed ? 'Token 校验失败，请检查配置' : `未连接到本地 Hub (127.0.0.1:${port})`
+        authFailed
+          ? 'Token 校验失败，请运行 npm run setup 或检查高级设置'
+          : `等待 AI 客户端启动（127.0.0.1:${port}）：请打开或重启 Antigravity / dsh；首次安装请先运行 npm run setup`
       );
       scheduleReconnect();
     });
@@ -344,11 +347,13 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       await chrome.storage.session.remove([`refs_${tabId}`, `snap_${tabId}`]);
       await chrome.storage.session.set({ [key]: nextBase });
     }
-  } else if (changeInfo.status === 'complete') {
+  } else if (changeInfo.status === 'complete' || (changeInfo.favIconUrl && !isCopilotFaviconUrl(changeInfo.favIconUrl))) {
     const attached = await getAttachedTabIds();
     if (attached.has(tabId)) {
-      sendOverlayMessage(tabId, { action: 'showFrame' }).catch(() => {});
-      applyTabFaviconBadge(tabId, tab?.favIconUrl).catch(() => {});
+      if (changeInfo.status === 'complete') {
+        sendOverlayMessage(tabId, { action: 'showFrame' }).catch(() => {});
+      }
+      applyTabFaviconBadge(tabId, changeInfo.favIconUrl || tab?.favIconUrl).catch(() => {});
     }
   }
 });
@@ -407,12 +412,30 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
         sendResponse({
           ok: true,
+          version: chrome.runtime.getManifest().version,
+          paired: Boolean(settings.token && settings.token.trim()),
           settings,
           wsStatus: session.wsStatus || 'disconnected',
           lastError: session.lastError || '',
           activeTabId: session.activeTabId || null,
           attachedTabs,
         });
+        return;
+      }
+
+      if (message?.type === 'SAVE_AUTO_GROUP') {
+        await chrome.storage.local.set({ autoGroup: Boolean(message.autoGroup) });
+        sendResponse({ ok: true });
+        return;
+      }
+
+      if (message?.type === 'FOCUS_TAB') {
+        if (Number.isInteger(message.tabId)) {
+          const tab = await chrome.tabs.get(message.tabId);
+          await chrome.tabs.update(message.tabId, { active: true });
+          await chrome.windows.update(tab.windowId, { focused: true });
+        }
+        sendResponse({ ok: true });
         return;
       }
 

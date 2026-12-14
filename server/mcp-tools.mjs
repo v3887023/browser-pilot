@@ -96,7 +96,7 @@ export function registerBrowserCopilotTools(server, bridgeClient) {
 
   server.tool(
     'browser_open_tab',
-    'Open a new browser tab to a URL and automatically attach debugger + optional Copilot tab group.',
+    'Open a new browser tab to a URL and automatically attach debugger + optional Pilot tab group.',
     {
       url: z.string().min(1).describe('URL to open (e.g. https://example.com).'),
       active: z.boolean().optional().default(true).describe('Whether to activate the new tab.'),

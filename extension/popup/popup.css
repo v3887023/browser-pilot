@@ -121,8 +121,12 @@ input:focus {
   cursor: pointer;
 }
 
+.full-width {
+  width: 100%;
+}
+
 .advanced {
-  margin-bottom: 10px;
+  margin-top: 10px;
   border-top: 1px solid #334155;
   padding-top: 8px;
 }
@@ -177,19 +181,41 @@ button {
 .btn-link {
   background: transparent;
   color: #38bdf8;
-  padding: 2px 4px;
+  padding: 2px 6px;
   font-size: 11px;
 }
 
-.error-box {
+.btn-danger {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.btn-danger:hover {
+  background: rgba(244, 63, 94, 0.28);
+}
+
+.notice-box {
   margin-bottom: 10px;
   padding: 7px 9px;
   border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.notice-box.error {
   background: rgba(244, 63, 94, 0.14);
   border: 1px solid rgba(244, 63, 94, 0.35);
   color: #fecdd3;
-  font-size: 11px;
-  line-height: 1.4;
+}
+
+.notice-box.info {
+  background: rgba(250, 204, 21, 0.1);
+  border: 1px solid rgba(250, 204, 21, 0.3);
+  color: #fde68a;
 }
 
 .hidden {
@@ -234,6 +260,11 @@ button {
 .tab-meta {
   min-width: 0;
   flex: 1;
+  cursor: pointer;
+}
+
+.tab-meta:hover .tab-title {
+  color: #38bdf8;
 }
 
 .tab-title {
@@ -256,4 +287,13 @@ button {
   color: #94a3b8;
   font-size: 11px;
   padding: 4px 0;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 2px;
+  font-size: 10px;
+  color: #64748b;
 }

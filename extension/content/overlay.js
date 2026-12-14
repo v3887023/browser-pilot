@@ -544,7 +544,7 @@
         </div>
         <div class="bc-status" id="bc-status">
           <span class="bc-dot"></span>
-          <span id="bc-status-text">Browser Copilot 正在操作…</span>
+          <span id="bc-status-text">Browser Pilot 正在操作…</span>
         </div>
       </div>
     `;
@@ -608,7 +608,7 @@
       clearTimeout(state.statusTimer);
       state.statusTimer = null;
     }
-    state.statusTextEl.textContent = text || 'Browser Copilot 正在操作…';
+    state.statusTextEl.textContent = text || 'Browser Pilot 正在操作…';
     state.statusBarEl.classList.add('visible');
     if (autoHideMs > 0) {
       state.statusTimer = setTimeout(() => {
@@ -962,7 +962,7 @@
       }
       case 'hover': {
         if (state.cleanedUp) state.epoch++;
-        showStatus(msg.statusText || 'Browser Copilot 正在悬停…');
+        showStatus(msg.statusText || 'Browser Pilot 正在悬停…');
         if (msg.rect) {
           showHighlight(msg.rect, false);
         }
@@ -972,7 +972,7 @@
       case 'moveAndClick': {
         if (state.cleanedUp) state.epoch++;
         const opEpoch = state.epoch;
-        showStatus(msg.statusText || 'Browser Copilot 正在操作…');
+        showStatus(msg.statusText || 'Browser Pilot 正在操作…');
         if (msg.rect) {
           showHighlight(msg.rect, false);
         }
@@ -992,7 +992,7 @@
       }
       case 'highlightInput': {
         if (state.cleanedUp) state.epoch++;
-        showStatus(msg.statusText || 'Browser Copilot 正在输入…');
+        showStatus(msg.statusText || 'Browser Pilot 正在输入…');
         if (msg.rect) {
           showHighlight(msg.rect, true);
         }

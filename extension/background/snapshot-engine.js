@@ -19,7 +19,7 @@ export async function captureSnapshot(params = {}) {
 
   await sendOverlayMessage(tabId, {
     action: 'showStatus',
-    text: 'Browser Copilot 正在读取页面结构…',
+    text: 'Browser Pilot 正在读取页面结构…',
     autoHideMs: 1800,
   });
 

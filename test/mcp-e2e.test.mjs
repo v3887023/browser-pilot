@@ -42,7 +42,7 @@ test('MCP stdio server end-to-end tool calls over BridgeHub + Mock Extension WS'
         return reply({
           activeCopilotTabId: 42,
           tabs: [
-            { tabId: 42, windowId: 1, title: 'Docs', url: 'https://example.com', active: true, attached: true, groupTitle: 'Copilot', attachable: true },
+            { tabId: 42, windowId: 1, title: 'Docs', url: 'https://example.com', active: true, attached: true, groupTitle: 'Pilot', attachable: true },
           ],
         });
       case 'tabs.open':
@@ -161,7 +161,7 @@ test('MCP stdio server end-to-end tool calls over BridgeHub + Mock Extension WS'
 
   const tabsRes = await client.callTool({ name: 'browser_list_tabs', arguments: {} });
   assert.match(tabsRes.content[0].text, /tabId=42/);
-  assert.match(tabsRes.content[0].text, /group="Copilot"/);
+  assert.match(tabsRes.content[0].text, /group="Pilot"/);
 
   const snapRes = await client.callTool({ name: 'browser_snapshot', arguments: { filter: 'Search' } });
   assert.match(snapRes.content[0].text, /@e2 \[button\] "Search"/);

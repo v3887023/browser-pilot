@@ -8,6 +8,7 @@
     "start": "node server/mcp-server.mjs",
     "setup": "node scripts/setup.mjs",
     "update": "node scripts/setup.mjs --reload",
+    "doctor": "node scripts/setup.mjs --check",
     "generate-icons": "node scripts/generate-icons.mjs",
     "test": "node --test test/*.test.mjs",
     "test:live": "node scripts/live-regression.mjs"

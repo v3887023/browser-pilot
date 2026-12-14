@@ -5,8 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   installSkill,
+  runDoctor,
   runSetup,
   upsertAntigravityMcpConfig,
+  upsertClaudeCodeMcpConfig,
+  upsertCursorMcpConfig,
   upsertDshCordisPatch,
 } from '../scripts/setup.mjs';
 import { PROJECT_ROOT } from '../server/config.mjs';
@@ -141,4 +144,32 @@ test('runSetup provisions token, local config, skill, and MCP entries in isolate
   const extCfg = JSON.parse(fs.readFileSync(extensionConfigFile, 'utf8'));
   assert.equal(extCfg.port, 19222);
   assert.equal(extCfg.token, fs.readFileSync(tokenFile, 'utf8').trim());
+
+  const doc = await runDoctor({
+    homeDir,
+    tokenFile,
+    extensionConfigFile,
+    skipNetwork: true,
+  });
+  assert.equal(doc.ok, true);
+});
+
+test('upsertCursorMcpConfig and upsertClaudeCodeMcpConfig preserve existing entries', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-other-clients-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const cursorPath = path.join(tmp, '.cursor', 'mcp.json');
+  assert.equal(upsertCursorMcpConfig(cursorPath, { nodePath: 'node', serverPath: 's.mjs', port: 19222 }).status, 'skipped');
+  fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
+  assert.equal(upsertCursorMcpConfig(cursorPath, { nodePath: 'node', serverPath: 's.mjs', port: 19222 }).status, 'updated');
+  const cursorParsed = JSON.parse(fs.readFileSync(cursorPath, 'utf8'));
+  assert.equal(cursorParsed.mcpServers['browser-copilot'].env.BROWSER_COPILOT_PORT, '19222');
+
+  const claudePath = path.join(tmp, '.claude.json');
+  assert.equal(upsertClaudeCodeMcpConfig(claudePath, { nodePath: 'node', serverPath: 's.mjs', port: 19222 }).status, 'skipped');
+  fs.writeFileSync(claudePath, JSON.stringify({ theme: 'dark', mcpServers: {} }), 'utf8');
+  assert.equal(upsertClaudeCodeMcpConfig(claudePath, { nodePath: 'node', serverPath: 's.mjs', port: 19222 }).status, 'updated');
+  const claudeParsed = JSON.parse(fs.readFileSync(claudePath, 'utf8'));
+  assert.equal(claudeParsed.theme, 'dark');
+  assert.equal(claudeParsed.mcpServers['browser-copilot'].env.BROWSER_COPILOT_PORT, '19222');
 });

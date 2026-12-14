@@ -135,7 +135,7 @@ export async function maybeGroupTab(tabId) {
         const currentTab = await chrome.tabs.get(tabId);
         if (!currentTab) return;
 
-        const groupKey = `copilotGroupId_${currentTab.windowId}`;
+        const groupKey = `pilotGroupId_${currentTab.windowId}`;
         const stored = await chrome.storage.session.get(groupKey);
         let targetGroupId = null;
 
@@ -151,8 +151,8 @@ export async function maybeGroupTab(tabId) {
         }
 
         if (targetGroupId === null) {
-          // Only reuse an existing dedicated "Copilot" group, never the user's "AI" group
-          const existingGroups = await chrome.tabGroups.query({ windowId: currentTab.windowId, title: 'Copilot' });
+          // Only reuse an existing dedicated "Pilot" group, never the user's "AI" group
+          const existingGroups = await chrome.tabGroups.query({ windowId: currentTab.windowId, title: 'Pilot' });
           if (existingGroups.length > 0) {
             targetGroupId = existingGroups[0].id;
           }
@@ -176,7 +176,7 @@ export async function maybeGroupTab(tabId) {
             tabIds: [tabId],
             createProperties: { windowId: currentTab.windowId },
           });
-          await chrome.tabGroups.update(finalGroupId, { title: 'Copilot', color: 'cyan' });
+          await chrome.tabGroups.update(finalGroupId, { title: 'Pilot', color: 'cyan' });
         }
 
         await chrome.storage.session.set({ [groupKey]: finalGroupId });
@@ -220,7 +220,7 @@ export async function selectTab({
     // Do NOT move an existing user tab out of its current group when claimed
     await sendOverlayMessage(tabId, {
       action: 'showStatus',
-      text: 'Browser Copilot 已接管此标签页',
+      text: 'Browser Pilot 已接管此标签页',
       autoHideMs: 2500,
     });
     attached = true;
@@ -357,7 +357,7 @@ export async function openTab({
     await ensureAttached(tab.id, { clientId });
     await sendOverlayMessage(tab.id, {
       action: 'showStatus',
-      text: 'Browser Copilot 已打开并接管',
+      text: 'Browser Pilot 已打开并接管',
       autoHideMs: 2500,
     });
     attached = true;

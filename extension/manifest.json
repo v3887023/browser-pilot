@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Browser Copilot",
+  "name": "Browser Pilot",
   "version": "1.0.0",
-  "description": "Direct browser takeover bridge for Antigravity & dsh with visual virtual cursor, click ripples, and token-efficient CDP snapshots.",
+  "description": "让本地 AI 助手（Antigravity / dsh / Cursor 等）直接接管当前浏览器，支持可视化光标、高效页面交互与自动释放。",
   "permissions": [
     "tabs",
     "tabGroups",
@@ -20,7 +20,7 @@
   },
   "action": {
     "default_popup": "popup/popup.html",
-    "default_title": "Browser Copilot",
+    "default_title": "Browser Pilot",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

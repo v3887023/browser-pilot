@@ -153,6 +153,30 @@ function startFixtureServer() {
   });
 }
 
+function startNoIconFixtureServer() {
+  const server = http.createServer((req, res) => {
+    const urlPath = (req.url || '/').split('?')[0];
+    if (urlPath === '/bare') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bare No Icon</title></head><body><h1>Bare</h1></body></html>');
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not found');
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        server,
+        origin: `http://127.0.0.1:${addr.port}`,
+      });
+    });
+  });
+}
+
 function findRef(snapshotText, role, name) {
   const lines = String(snapshotText || '').split('\n');
   for (const line of lines) {
@@ -218,6 +242,7 @@ async function main() {
   }
 
   const { server, origin } = await startFixtureServer();
+  const { server: noIconServer, origin: noIconOrigin } = await startNoIconFixtureServer();
   const openedTabIds = [];
   let originalActiveTabId = null;
   let attachedExistingTabId = null;
@@ -252,7 +277,7 @@ async function main() {
       },
       { timeoutMs: 2500, intervalMs: 100, label: 'active overlay & badge on /app' }
     );
-    assert.equal(activeInspect.groupTitle, 'Copilot');
+    assert.equal(activeInspect.groupTitle, 'Pilot');
     assert.equal(activeInspect.groupColor, 'cyan');
     assertTransparentBadgeSvg(activeInspect.favIconUrl);
 
@@ -332,8 +357,8 @@ async function main() {
     assert.equal(unattachedInspect.rootCount, 0);
     console.log('  -> /app + full action suite + attach:false passed.');
 
-    // 3. No-<link> page favicon restore
-    console.log('[3/7] Testing no-<link> favicon restore (/no-link-icon)...');
+    // 3. No-<link> page favicon restore + 404-favicon bare page (like file://)
+    console.log('[3/7] Testing no-<link> & 404-favicon bare page restore...');
     const noLinkOpen = await rpc('tabs.open', {
       url: `${origin}/no-link-icon`,
       active: true,
@@ -352,7 +377,7 @@ async function main() {
       },
       { timeoutMs: 2500, intervalMs: 100, label: 'active overlay & badge on /no-link-icon' }
     );
-    assert.equal(noLinkActive.groupTitle, 'Copilot');
+    assert.equal(noLinkActive.groupTitle, 'Pilot');
     assert.equal(noLinkActive.groupColor, 'cyan');
     assertTransparentBadgeSvg(noLinkActive.favIconUrl);
 
@@ -368,7 +393,35 @@ async function main() {
       { timeoutMs: 2500, intervalMs: 100, label: 'clean release on /no-link-icon' }
     );
     assert.equal(noLinkReleased.rootCount, 0);
-    console.log('  -> /no-link-icon passed.');
+
+    const bareOpen = await rpc('tabs.open', {
+      url: `${noIconOrigin}/bare`,
+      active: true,
+      attach: true,
+      waitUntil: 'load',
+    });
+    openedTabIds.push(bareOpen.tabId);
+    const bareActive = await waitUntil(
+      async () => {
+        const info = await rpc('tabs.inspectOverlay', { tabId: bareOpen.tabId });
+        return { done: Boolean(info.attached && info.rootCount === 1), value: info };
+      },
+      { timeoutMs: 2500, intervalMs: 100, label: 'active overlay on /bare' }
+    );
+    assert.equal(bareActive.hasBadgeFavicon, false, 'Pages with no real favicon must not install SVG badge');
+    await rpc('tabs.release', { tabId: bareOpen.tabId });
+    const bareReleased = await waitUntil(
+      async () => {
+        const info = await rpc('tabs.inspectOverlay', { tabId: bareOpen.tabId });
+        return {
+          done: !info.attached && info.rootCount === 0 && !info.hasBadgeFavicon && !info.tabFavIconIsBadge,
+          value: info,
+        };
+      },
+      { timeoutMs: 2500, intervalMs: 100, label: 'clean release on /bare' }
+    );
+    assert.equal(bareReleased.rootCount, 0);
+    console.log('  -> /no-link-icon & /bare passed.');
 
     // 4. Slow-commit page pendingUrl attach + immediate Copilot grouping
     console.log('[4/7] Testing slow-commit pendingUrl attach (/slow)...');
@@ -382,7 +435,7 @@ async function main() {
     assert.equal(slowOpen.attached, true);
 
     const slowInspect = await rpc('tabs.inspectOverlay', { tabId: slowOpen.tabId });
-    assert.equal(slowInspect.groupTitle, 'Copilot');
+    assert.equal(slowInspect.groupTitle, 'Pilot');
     assert.equal(slowInspect.groupColor, 'cyan');
 
     await sleep(2300);
@@ -403,11 +456,22 @@ async function main() {
     // 5. Existing tab group preservation + clean release
     console.log('[5/7] Testing existing tab group preservation & clean release...');
     const nonCopilotAttachable = initialList.tabs.filter(
-      (t) => t.attachable && t.groupTitle !== 'Copilot' && !String(t.url || '').startsWith('http://127.0.0.1')
+      (t) =>
+        t.attachable &&
+        t.groupTitle !== 'Pilot' &&
+        !t.discarded &&
+        t.status !== 'unloaded' &&
+        !String(t.url || '').startsWith('http://127.0.0.1') &&
+        !String(t.url || '').startsWith('file://')
     );
-    const existingCandidate =
-      nonCopilotAttachable.find((t) => !t.discarded && t.status !== 'unloaded') ||
-      nonCopilotAttachable[0];
+    let existingCandidate = null;
+    for (const cand of nonCopilotAttachable) {
+      const probe = await rpc('tabs.inspectOverlay', { tabId: cand.tabId });
+      if (!probe.scriptError) {
+        existingCandidate = cand;
+        break;
+      }
+    }
     if (existingCandidate) {
       const beforeGroupId = existingCandidate.groupId;
       const beforeGroupTitle = existingCandidate.groupTitle || '';
@@ -477,9 +541,9 @@ async function main() {
       rpc('tabs.inspectOverlay', { tabId: openA.tabId }),
       rpc('tabs.inspectOverlay', { tabId: openB.tabId }),
     ]);
-    assert.equal(inspectA.groupTitle, 'Copilot');
-    assert.equal(inspectB.groupTitle, 'Copilot');
-    assert.equal(inspectA.groupId, inspectB.groupId, 'Concurrent openTab must share a single Copilot group');
+    assert.equal(inspectA.groupTitle, 'Pilot');
+    assert.equal(inspectB.groupTitle, 'Pilot');
+    assert.equal(inspectA.groupId, inspectB.groupId, 'Concurrent openTab must share a single Pilot group');
 
     await rpc('action.eval', { tabId: openA.tabId, _clientId: clientA, expression: 'window.__who = "A"' });
     await rpc('action.eval', { tabId: openB.tabId, _clientId: clientB, expression: 'window.__who = "B"' });
@@ -544,6 +608,7 @@ async function main() {
       }
     }
     await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => noIconServer.close(resolve));
   }
 }
 

@@ -113,72 +113,89 @@ export function disconnectOverlayPorts(tabId) {
   }
 }
 
+function withTimeout(promise, ms, fallbackValue) {
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallbackValue), ms);
+  });
+  return Promise.race([
+    Promise.resolve(promise).finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeout,
+  ]);
+}
+
 async function forceCleanupOverlayDom(tabId) {
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      func: () => {
-        for (const el of document.querySelectorAll('#__browser-copilot-root__')) {
-          el.remove();
-        }
-        const marker = 'browser-copilot-favicon';
-        const isBadgeHref = (href) => {
-          if (typeof href !== 'string' || !href.startsWith('data:image/svg+xml')) return false;
-          try {
-            return href.includes(marker) || decodeURIComponent(href).includes(marker);
-          } catch {
-            return false;
+    await withTimeout(
+      chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          for (const el of document.querySelectorAll('#__browser-copilot-root__')) {
+            el.remove();
           }
-        };
-        const pending = [];
-        const seen = new Set();
-        for (const link of document.querySelectorAll('link[data-bc-badge="1"], link[rel~="icon"], link[rel="shortcut icon"]')) {
-          if (seen.has(link)) continue;
-          seen.add(link);
-          const cur = link.getAttribute('href') || '';
-          if (link.dataset.bcBadge !== '1' && !isBadgeHref(cur)) continue;
-          const created =
-            link.dataset.bcCreated === '1' ||
-            (!link.dataset.bcOrigHref && link.dataset.bcNoOrigHref !== '1' && isBadgeHref(cur));
-          const origRel = link.dataset.bcOrigRel || link.getAttribute('rel') || 'icon';
-          pending.push({ link, origRel, created });
-          link.rel = 'apple-touch-icon';
-          if (!created) {
-            if (link.dataset.bcNoOrigHref === '1') {
-              link.removeAttribute('href');
-            } else if (typeof link.dataset.bcOrigHref === 'string') {
-              link.href = link.dataset.bcOrigHref;
+          const marker = 'browser-copilot-favicon';
+          const isBadgeHref = (href) => {
+            if (typeof href !== 'string' || !href.startsWith('data:image/svg+xml')) return false;
+            try {
+              return href.includes(marker) || decodeURIComponent(href).includes(marker);
+            } catch {
+              return false;
             }
-            if (link.dataset.bcNoOrigType === '1') {
-              link.removeAttribute('type');
-            } else if (typeof link.dataset.bcOrigType === 'string') {
-              link.type = link.dataset.bcOrigType;
-            }
-          }
-          delete link.dataset.bcBadge;
-          delete link.dataset.bcCreated;
-          delete link.dataset.bcOrigHref;
-          delete link.dataset.bcNoOrigHref;
-          delete link.dataset.bcOrigType;
-          delete link.dataset.bcNoOrigType;
-          delete link.dataset.bcOrigRel;
-        }
-        if (pending.length > 0) {
-          return new Promise((resolve) => {
-            setTimeout(() => {
-              for (const item of pending) {
-                if (item.created || isBadgeHref(item.link.getAttribute('href'))) {
-                  item.link.remove();
-                } else if (item.link.rel === 'apple-touch-icon') {
-                  item.link.rel = item.origRel;
-                }
+          };
+          const pending = [];
+          const seen = new Set();
+          for (const link of document.querySelectorAll('link[data-bc-badge="1"], link[rel~="icon"], link[rel="shortcut icon"]')) {
+            if (seen.has(link)) continue;
+            seen.add(link);
+            const cur = link.getAttribute('href') || '';
+            if (link.dataset.bcBadge !== '1' && !isBadgeHref(cur)) continue;
+            const created =
+              link.dataset.bcCreated === '1' ||
+              (!link.dataset.bcOrigHref && link.dataset.bcNoOrigHref !== '1' && isBadgeHref(cur));
+            const origRel = link.dataset.bcOrigRel || link.getAttribute('rel') || 'icon';
+            pending.push({ link, origRel, created });
+            link.rel = 'apple-touch-icon';
+            if (!created) {
+              if (link.dataset.bcNoOrigHref === '1') {
+                link.removeAttribute('href');
+              } else if (typeof link.dataset.bcOrigHref === 'string') {
+                link.href = link.dataset.bcOrigHref;
               }
-              resolve();
-            }, 0);
-          });
-        }
-      },
-    });
+              if (link.dataset.bcNoOrigType === '1') {
+                link.removeAttribute('type');
+              } else if (typeof link.dataset.bcOrigType === 'string') {
+                link.type = link.dataset.bcOrigType;
+              }
+            }
+            delete link.dataset.bcBadge;
+            delete link.dataset.bcCreated;
+            delete link.dataset.bcOrigHref;
+            delete link.dataset.bcNoOrigHref;
+            delete link.dataset.bcOrigType;
+            delete link.dataset.bcNoOrigType;
+            delete link.dataset.bcOrigRel;
+          }
+          if (pending.length > 0) {
+            return new Promise((resolve) => {
+              setTimeout(() => {
+                for (const item of pending) {
+                  if (item.created || isBadgeHref(item.link.getAttribute('href'))) {
+                    item.link.remove();
+                  } else if (item.link.rel === 'apple-touch-icon') {
+                    item.link.rel = item.origRel;
+                  }
+                }
+                resolve();
+              }, 0);
+            });
+          }
+        },
+      }),
+      2000,
+      null
+    );
   } catch {
     // Tab may already be closed or restricted
   }
@@ -188,10 +205,14 @@ export async function cleanupOverlayForTab(tabId) {
   if (!Number.isInteger(tabId)) return;
   let cleaned = false;
   try {
-    const res = await chrome.tabs.sendMessage(tabId, {
-      channel: 'browser-copilot-overlay',
-      action: 'cleanup',
-    });
+    const res = await withTimeout(
+      chrome.tabs.sendMessage(tabId, {
+        channel: 'browser-copilot-overlay',
+        action: 'cleanup',
+      }),
+      1500,
+      null
+    );
     cleaned = Boolean(res?.ok);
   } catch {
     cleaned = false;
@@ -302,13 +323,13 @@ export async function updateBadge() {
     if (chrome.action.setBadgeTextColor) {
       await chrome.action.setBadgeTextColor({ color: '#ffffff' });
     }
-    await chrome.action.setTitle({ title: 'Browser Copilot · Token 校验失败' });
+    await chrome.action.setTitle({ title: 'Browser Pilot · Token 校验失败' });
     return;
   }
   if (wsStatus !== 'connected') {
     await chrome.action.setIcon({ path: iconSet('icon') });
     await chrome.action.setBadgeText({ text: '' });
-    await chrome.action.setTitle({ title: 'Browser Copilot · 未连接本地 Hub' });
+    await chrome.action.setTitle({ title: 'Browser Pilot · 等待 AI 客户端连接' });
     return;
   }
   const attached = await getAttachedTabIds();
@@ -316,11 +337,11 @@ export async function updateBadge() {
   if (attached.size > 0) {
     await chrome.action.setIcon({ path: iconSet('icon-active') });
     await chrome.action.setTitle({
-      title: `Browser Copilot · 正在接管 ${attached.size} 个标签页`,
+      title: `Browser Pilot · 正在接管 ${attached.size} 个标签页`,
     });
   } else {
     await chrome.action.setIcon({ path: iconSet('icon-on') });
-    await chrome.action.setTitle({ title: 'Browser Copilot · 已连接（待命）' });
+    await chrome.action.setTitle({ title: 'Browser Pilot · 已连接（待命）' });
   }
 }
 
@@ -423,6 +444,10 @@ export async function applyTabFaviconBadge(tabId, favIconUrl) {
   if (!originalDataUrl) {
     originalDataUrl = originalFaviconCache.get(tabId) || null;
   }
+  if (!originalDataUrl) {
+    // Pages with no real favicon (e.g. file:// or 404 /favicon.ico) cannot be reset by Blink once replaced
+    return;
+  }
   if (detachingTabs.has(tabId) || (tabSessionEpoch.get(tabId) || 0) !== myEpoch) {
     return;
   }
@@ -517,14 +542,23 @@ async function ensureAttachedImpl(tabId, { clientId } = {}) {
 export async function sendOverlayMessage(tabId, payload) {
   const message = { channel: 'browser-copilot-overlay', ...payload };
   try {
-    return await chrome.tabs.sendMessage(tabId, message);
+    const res = await withTimeout(chrome.tabs.sendMessage(tabId, message), 1500, { ok: false, skipped: true });
+    if (res && res.skipped) return res;
+    return res;
   } catch {
     try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        files: ['content/overlay.js'],
-      });
-      return await chrome.tabs.sendMessage(tabId, message);
+      const injected = await withTimeout(
+        (async () => {
+          await chrome.scripting.executeScript({
+            target: { tabId },
+            files: ['content/overlay.js'],
+          });
+          return await chrome.tabs.sendMessage(tabId, message);
+        })(),
+        2000,
+        { ok: false, skipped: true }
+      );
+      return injected || { ok: false, skipped: true };
     } catch {
       return { ok: false, skipped: true };
     }
