@@ -2,7 +2,41 @@
 
 让本地 AI 助手（Antigravity、`dsh`、Cursor、Claude Code 等）直接接管你正在使用的 Edge / Chrome 浏览器，提供平滑虚拟鼠标、点击波纹、专属标签组与省 Token 无障碍快照。
 
-## 2 步极速上手（约 2 分钟）
+## 交给 AI 自动安装 / 更新（推荐）
+
+### 首次安装提示词
+
+把下面这段提示词直接发给你的 AI 助手（Antigravity、`dsh`、Cursor、Claude Code 等）：
+
+````text
+请帮我安装并部署 Browser Pilot（本地浏览器接管扩展 + MCP Server），Git 仓库地址是：
+https://github.com/v3887023/browser-pilot.git
+
+请按以下步骤执行，并在完成后汇总结果：
+1. 先检查本机 Node.js 版本（需要 v20+），若缺少或版本过低先提示我处理。
+2. 先询问我要把仓库克隆到哪个固定目录（提醒我选一个长期不会移动或误删的位置，例如用户主目录或平时放项目的文件夹下），等我确认路径后再执行 `git clone`。
+3. 进入确认后的项目根目录，依次执行：
+   - `npm install`
+   - `npm run setup`
+   注意：直接用项目自带的 `npm run setup` 完成 Token 生成、扩展本地配置、Skill 安装和 AI 客户端 MCP 写入，不要手动修改或硬编码 Token。
+4. 运行 `npm run doctor` 检查配置项（此时扩展尚未加载，桥接/在线检测未通过属于正常现象，其他配置项应全部 OK）。
+5. 完成后，把 `extension` 文件夹的完整绝对路径发给我，并指引我在 Edge (`edge://extensions/`) 或 Chrome (`chrome://extensions/`) 中开启「开发人员模式」->「加载解压缩的扩展」选中该目录，同时告诉我当前客户端需要「刷新 MCP」还是「重启」。
+6. 等我回复「已加载并重载」后，再帮我跑一次 `npm run doctor` 或调用 `browser_list_tabs` 验证连接是否通畅。
+````
+
+### 后续更新提示词
+
+````text
+请帮我把本地的 Browser Pilot 更新到最新版本：
+1. 先从我本机的 MCP 配置文件（如 `~/.gemini/config/mcp_config.json`、`~/.cursor/mcp.json`、`~/.claude.json` 或 `~/.dsh/profiles/desktop/cordis.patch.yml` 中 `browser-copilot` 对应的 `server/mcp-server.mjs` 路径）反查出项目根目录；如果没找到再问我目录在哪。
+2. 进入该项目根目录，执行 `git pull && npm install && npm run update`。
+3. 查看命令输出：如果「扩展热重载」显示跳过，提醒我去浏览器扩展页点一下刷新；如果本次拉取包含 `server/` 目录改动，提醒我刷新 MCP 或重启当前客户端。
+4. 最后跑一次 `npm run doctor` 确认一切正常。
+````
+
+---
+
+## 手动 2 步上手（约 2 分钟）
 
 1. **安装依赖并一键配置 MCP + Skill**：
    ```bash
@@ -16,7 +50,7 @@
 
 后续拉取新版本升级：
 ```bash
-git pull && npm run update
+git pull && npm install && npm run update
 ```
 遇到连接问题一键自检：
 ```bash
