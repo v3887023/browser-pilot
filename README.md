@@ -28,7 +28,7 @@ https://github.com/v3887023/browser-pilot.git
 
 ````text
 请帮我把本地的 Browser Pilot 更新到最新版本：
-1. 先从我本机的 MCP 配置文件（如 `~/.gemini/config/mcp_config.json`、`~/.cursor/mcp.json`、`~/.claude.json` 或 `~/.dsh/profiles/desktop/cordis.patch.yml` 中 `browser-copilot` 对应的 `server/mcp-server.mjs` 路径）反查出项目根目录；如果没找到再问我目录在哪。
+1. 先从我本机的 MCP 配置文件（如 `~/.gemini/config/mcp_config.json`、`~/.cursor/mcp.json`、`~/.claude.json` 或 `~/.dsh/profiles/desktop/cordis.patch.yml` 中 `browser-pilot` 对应的 `server/mcp-server.mjs` 路径）反查出项目根目录；如果没找到再问我目录在哪。
 2. 进入该项目根目录，执行 `git pull && npm install && npm run update`。
 3. 查看命令输出：如果「扩展热重载」显示跳过，提醒我去浏览器扩展页点一下刷新；如果本次拉取包含 `server/` 目录改动，提醒我刷新 MCP 或重启当前客户端。
 4. 最后跑一次 `npm run doctor` 确认一切正常。
@@ -43,7 +43,7 @@ https://github.com/v3887023/browser-pilot.git
    npm install
    npm run setup
    ```
-   脚本会自动使用本机 `node` 路径生成独立随机 Token 并配对 `extension/config.local.json`，安装 `skills/browser-copilot/`，并自动写入已检测到的客户端（Antigravity、`dsh`、Cursor、Claude Code）。完成后重启一次 AI 客户端。
+   脚本会自动使用本机 `node` 路径生成独立随机 Token 并配对 `extension/config.local.json`，安装 `skills/browser-pilot/`，并自动写入已检测到的客户端（Antigravity、`dsh`、Cursor、Claude Code）。完成后重启一次 AI 客户端。
 2. **浏览器加载扩展**（仅首次需要）：
    - 打开 `edge://extensions/` -> 开启右上角/左侧「**开发人员模式**」-> 点击「**加载解压缩的扩展**」-> 选择本仓库下的 `extension/` 文件夹。
    - 看到扩展图标变为蓝色指针带绿点（已连接待命）即可直接使用。
@@ -61,9 +61,9 @@ npm run doctor
 
 ## 拿来即用的 3 个测试指令
 
-1. **新开网页搜索**：`用 browser-copilot 打开 MDN 中文站，搜索 MutationObserver 并总结首段说明`
-2. **后台表格筛选**：`用 browser-copilot 打开目标系统列表页，按时间范围筛选并导出前 5 条结果`
-3. **指定已有标签页**：`用 browser-copilot 列出我当前打开的标签页，切换到 Teambition 那一页读取我的待办任务`
+1. **新开网页搜索**：`用 browser-pilot 打开 MDN 中文站，搜索 MutationObserver 并总结首段说明`
+2. **后台表格筛选**：`用 browser-pilot 打开目标系统列表页，按时间范围筛选并导出前 5 条结果`
+3. **指定已有标签页**：`用 browser-pilot 列出我当前打开的标签页，切换到 Teambition 那一页读取我的待办任务`
 
 ---
 
@@ -76,14 +76,14 @@ npm run doctor
 - **其他支持 stdio 的 MCP 客户端如何手动配置？**
   ```json
   {
-    "browser-copilot": {
+    "browser-pilot": {
       "command": "node",
-      "args": ["/path/to/browser-copilot-mcp/server/mcp-server.mjs"],
-      "env": { "BROWSER_COPILOT_PORT": "19222" }
+      "args": ["/path/to/browser-pilot/server/mcp-server.mjs"],
+      "env": { "BROWSER_PILOT_PORT": "19222" }
     }
   }
   ```
-  （不需要手动填 `BROWSER_COPILOT_TOKEN`，服务端会自动读取本机 `.copilot-token`。）
+  （不需要手动填 `BROWSER_PILOT_TOKEN`，服务端会自动读取本机 `.pilot-token`。）
 
 ---
 

@@ -1,4 +1,5 @@
 node_modules/
+.pilot-token
 .copilot-token
 extension/config.local.json
 *.log

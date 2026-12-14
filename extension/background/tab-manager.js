@@ -5,7 +5,7 @@ import {
   getAttachedTabIds,
   getTabLease,
   isAttachableUrl,
-  isCopilotFaviconUrl,
+  isPilotFaviconUrl,
   sendCdp,
   sendOverlayMessage,
 } from './debugger-manager.js';
@@ -35,7 +35,7 @@ export async function listTabs({ windowId } = {}) {
   }
 
   return {
-    activeCopilotTabId: activeTabId,
+    activePilotTabId: activeTabId,
     tabs: tabs.map((tab) => {
       const effectiveUrl = tab.url || tab.pendingUrl || '';
       const groupId = tab.groupId ?? -1;
@@ -185,7 +185,7 @@ export async function maybeGroupTab(tabId) {
     groupLocksByWindow.set(tab.windowId, nextLock);
     await nextLock;
   } catch (err) {
-    console.warn('[browser-copilot] maybeGroupTab failed:', err?.message || err);
+    console.warn('[browser-pilot] maybeGroupTab failed:', err?.message || err);
   }
 }
 
@@ -415,7 +415,7 @@ export async function inspectTabOverlay({ tabId } = {}) {
   }
 
   const favIconUrl = tab.favIconUrl || '';
-  const tabFavIconIsBadge = isCopilotFaviconUrl(favIconUrl);
+  const tabFavIconIsBadge = isPilotFaviconUrl(favIconUrl);
 
   let dom = {
     rootCount: 0,
@@ -432,16 +432,23 @@ export async function inspectTabOverlay({ tabId } = {}) {
       const execPromise = chrome.scripting.executeScript({
         target: { tabId },
         func: () => {
-          const marker = 'browser-copilot-favicon';
+          const marker = 'browser-pilot-favicon';
+          const legacyMarker = 'browser-copilot-favicon';
           const isBadgeHref = (href) => {
             if (typeof href !== 'string' || !href.startsWith('data:image/svg+xml')) return false;
             try {
-              return href.includes(marker) || decodeURIComponent(href).includes(marker);
+              const decoded = decodeURIComponent(href);
+              return (
+                href.includes(marker) ||
+                decoded.includes(marker) ||
+                href.includes(legacyMarker) ||
+                decoded.includes(legacyMarker)
+              );
             } catch {
               return false;
             }
           };
-          const rootCount = document.querySelectorAll('#__browser-copilot-root__').length;
+          const rootCount = document.querySelectorAll('#__browser-pilot-root__, #__browser-copilot-root__').length;
           const links = Array.from(
             document.querySelectorAll('link[data-bc-badge="1"], link[rel~="icon"], link[rel="shortcut icon"]')
           );

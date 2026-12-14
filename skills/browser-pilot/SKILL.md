@@ -1,15 +1,15 @@
 ---
-name: browser-copilot
+name: browser-pilot
 description: >
-  Fast, low-turn browser automation for the user's live Edge/Chrome browser using the `browser-copilot` MCP server.
+  Fast, low-turn browser automation for the user's live Edge/Chrome browser using the `browser-pilot` MCP server.
   Trigger whenever the user asks to control their active browser, reuse existing logins/sessions or open tabs,
-  navigate/filter/click/fill pages in Edge or Chrome, or explicitly mentions `browser-copilot`.
+  navigate/filter/click/fill pages in Edge or Chrome, or explicitly mentions `browser-pilot` / `browser-copilot`.
   Prefer Antigravity's built-in `/browser` only for isolated localhost/public previews that do not need the user's browser sessions.
 ---
 
-# Browser Copilot — Fast Workflow Guide
+# Browser Pilot — Fast Workflow Guide
 
-`browser-copilot` connects directly to the user's live Edge/Chrome browser with automatic `chrome.debugger` attach,
+`browser-pilot` connects directly to the user's live Edge/Chrome browser with automatic `chrome.debugger` attach,
 a smooth visual cursor overlay, and token-efficient `@eN` accessibility snapshots.
 
 ## Core Speed Rules (Target: 2–4 Turns Total)

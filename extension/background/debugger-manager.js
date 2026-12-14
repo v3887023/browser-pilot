@@ -1,7 +1,8 @@
 export const DEFAULT_IDLE_RELEASE_MS = 30000;
 const NETWORK_INFLIGHT_STALE_MS = 15000;
 const ACTIVITY_STORAGE_THROTTLE_MS = 3000;
-const FAVICON_MARKER = 'browser-copilot-favicon';
+const FAVICON_MARKER = 'browser-pilot-favicon';
+const LEGACY_FAVICON_MARKER = 'browser-copilot-favicon';
 const idleTimers = new Map();
 const lastActivityWriteAt = new Map(); // tabId -> timestamp
 const networkState = new Map(); // tabId -> { inFlight: Map<string, number>, lastActivityAt: number }
@@ -64,12 +65,18 @@ export async function clearTabLease(tabId) {
   await chrome.storage.session.remove(keysToRemove);
 }
 
-export function isCopilotFaviconUrl(url) {
+export function isPilotFaviconUrl(url) {
   if (typeof url !== 'string' || !url.startsWith('data:image/svg+xml')) {
     return false;
   }
   try {
-    return url.includes(FAVICON_MARKER) || decodeURIComponent(url).includes(FAVICON_MARKER);
+    const decoded = decodeURIComponent(url);
+    return (
+      url.includes(FAVICON_MARKER) ||
+      decoded.includes(FAVICON_MARKER) ||
+      url.includes(LEGACY_FAVICON_MARKER) ||
+      decoded.includes(LEGACY_FAVICON_MARKER)
+    );
   } catch {
     return false;
   }
@@ -132,14 +139,21 @@ async function forceCleanupOverlayDom(tabId) {
       chrome.scripting.executeScript({
         target: { tabId },
         func: () => {
-          for (const el of document.querySelectorAll('#__browser-copilot-root__')) {
+          for (const el of document.querySelectorAll('#__browser-pilot-root__, #__browser-copilot-root__')) {
             el.remove();
           }
-          const marker = 'browser-copilot-favicon';
+          const marker = 'browser-pilot-favicon';
+          const legacyMarker = 'browser-copilot-favicon';
           const isBadgeHref = (href) => {
             if (typeof href !== 'string' || !href.startsWith('data:image/svg+xml')) return false;
             try {
-              return href.includes(marker) || decodeURIComponent(href).includes(marker);
+              const decoded = decodeURIComponent(href);
+              return (
+                href.includes(marker) ||
+                decoded.includes(marker) ||
+                href.includes(legacyMarker) ||
+                decoded.includes(legacyMarker)
+              );
             } catch {
               return false;
             }
@@ -207,7 +221,7 @@ export async function cleanupOverlayForTab(tabId) {
   try {
     const res = await withTimeout(
       chrome.tabs.sendMessage(tabId, {
-        channel: 'browser-copilot-overlay',
+        channel: 'browser-pilot-overlay',
         action: 'cleanup',
       }),
       1500,
@@ -403,12 +417,12 @@ function composeActiveFaviconHref(originalDataUrl) {
     ? `<image href="${escapeXmlAttr(originalDataUrl)}" width="32" height="32" opacity="0.34" />`
     : '';
   const cursor = `<path d="${pointerPath}" fill="#0ea5e9" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" paint-order="stroke fill" transform="translate(-1 -1) scale(2.05)" />`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><metadata>browser-copilot-favicon</metadata>${bg}${cursor}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><metadata>browser-pilot-favicon</metadata>${bg}${cursor}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
 async function fetchFaviconDataUrl(favIconUrl) {
-  if (!favIconUrl || typeof favIconUrl !== 'string' || isCopilotFaviconUrl(favIconUrl)) return null;
+  if (!favIconUrl || typeof favIconUrl !== 'string' || isPilotFaviconUrl(favIconUrl)) return null;
   if (favIconUrl.startsWith('data:')) {
     return favIconUrl.length <= 256 * 1024 ? favIconUrl : null;
   }
@@ -435,7 +449,7 @@ export async function applyTabFaviconBadge(tabId, favIconUrl) {
   if (detachingTabs.has(tabId)) return;
   const myEpoch = tabSessionEpoch.get(tabId) || 0;
   let originalDataUrl = null;
-  if (favIconUrl && !isCopilotFaviconUrl(favIconUrl)) {
+  if (favIconUrl && !isPilotFaviconUrl(favIconUrl)) {
     originalDataUrl = await fetchFaviconDataUrl(favIconUrl);
     if (originalDataUrl) {
       originalFaviconCache.set(tabId, originalDataUrl);
@@ -540,7 +554,7 @@ async function ensureAttachedImpl(tabId, { clientId } = {}) {
 }
 
 export async function sendOverlayMessage(tabId, payload) {
-  const message = { channel: 'browser-copilot-overlay', ...payload };
+  const message = { channel: 'browser-pilot-overlay', ...payload };
   try {
     const res = await withTimeout(chrome.tabs.sendMessage(tabId, message), 1500, { ok: false, skipped: true });
     if (res && res.skipped) return res;

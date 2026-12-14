@@ -71,12 +71,12 @@ function startFixtureServer() {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Copilot Live Fixture</title>
+  <title>Pilot Live Fixture</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
 </head>
 <body>
   <main>
-    <h1>Copilot Live Regression</h1>
+    <h1>Pilot Live Regression</h1>
     <input id="q" aria-label="Search Query" placeholder="Type here">
     <textarea id="notes" aria-label="Notes"></textarea>
     <button id="go" type="button">Apply</button>
@@ -214,7 +214,7 @@ async function main() {
       if (String(err?.message || err).includes('Unknown RPC method: extension.reload')) {
         console.error(
           '\n[NEED_MANUAL_REFRESH] 当前 Edge 加载的扩展版本尚未包含 `extension.reload` / `tabs.inspectOverlay`。\n' +
-          '请在 `edge://extensions/` 点击一次 **Browser Copilot** 的刷新按钮，之后即可全自动原地重载并自测。\n'
+          '请在 `edge://extensions/` 点击一次 **Browser Pilot** 的刷新按钮，之后即可全自动原地重载并自测。\n'
         );
         process.exit(2);
       }
@@ -256,7 +256,7 @@ async function main() {
     originalActiveTabId = initialList.tabs.find((t) => t.active)?.tabId ?? null;
 
     // 2. Normal page + full action suite + active favicon + release cleanup
-    console.log('[2/7] Testing new tab (/app): Copilot group, fill/type/hover/scroll/pressKey/wait/batch/screenshot, and release...');
+    console.log('[2/7] Testing new tab (/app): Pilot group, fill/type/hover/scroll/pressKey/wait/batch/screenshot, and release...');
     const appOpen = await rpc('tabs.open', {
       url: `${origin}/app`,
       active: true,
@@ -423,7 +423,7 @@ async function main() {
     assert.equal(bareReleased.rootCount, 0);
     console.log('  -> /no-link-icon & /bare passed.');
 
-    // 4. Slow-commit page pendingUrl attach + immediate Copilot grouping
+    // 4. Slow-commit page pendingUrl attach + immediate Pilot grouping
     console.log('[4/7] Testing slow-commit pendingUrl attach (/slow)...');
     const slowOpen = await rpc('tabs.open', {
       url: `${origin}/slow`,
@@ -455,7 +455,7 @@ async function main() {
 
     // 5. Existing tab group preservation + clean release
     console.log('[5/7] Testing existing tab group preservation & clean release...');
-    const nonCopilotAttachable = initialList.tabs.filter(
+    const nonPilotAttachable = initialList.tabs.filter(
       (t) =>
         t.attachable &&
         t.groupTitle !== 'Pilot' &&
@@ -465,7 +465,7 @@ async function main() {
         !String(t.url || '').startsWith('file://')
     );
     let existingCandidate = null;
-    for (const cand of nonCopilotAttachable) {
+    for (const cand of nonPilotAttachable) {
       const probe = await rpc('tabs.inspectOverlay', { tabId: cand.tabId });
       if (!probe.scriptError) {
         existingCandidate = cand;
@@ -514,7 +514,7 @@ async function main() {
       assert.equal(releasedExisting.groupTitle, beforeGroupTitle);
       console.log(`  -> Existing tab (${existingCandidate.tabId}) preserved group "${beforeGroupTitle || 'none'}" and released cleanly.`);
     } else {
-      console.log('  -> Skipped (no non-Copilot attachable existing tab found).');
+      console.log('  -> Skipped (no non-Pilot attachable existing tab found).');
     }
 
     // 6. Verify AI group untouched

@@ -14,15 +14,15 @@ function buildDshBlock({ indent = '    ', nodePath, serverPath, port }) {
   const i2 = `${indent}    `;
   const i3 = `${indent}      `;
   return [
-    `${i0}- id: browser-copilot-mcp`,
+    `${i0}- id: browser-pilot-mcp`,
     `${i1}name: '@deepseek-ai/dsh-mcp-client'`,
     `${i1}config:`,
     `${i2}args:`,
     `${i3}- ${yamlSingleQuote(serverPath)}`,
     `${i2}command: ${yamlSingleQuote(nodePath)}`,
     `${i2}env:`,
-    `${i3}BROWSER_COPILOT_PORT: ${yamlSingleQuote(String(port))}`,
-    `${i2}serverName: browser-copilot`,
+    `${i3}BROWSER_PILOT_PORT: ${yamlSingleQuote(String(port))}`,
+    `${i2}serverName: browser-pilot`,
     `${i2}transport: stdio`,
   ];
 }
@@ -55,11 +55,12 @@ function upsertJsonMcpServer(configPath, detectDir, { nodePath, serverPath, port
     data.mcpServers = {};
   }
 
-  data.mcpServers['browser-copilot'] = {
+  delete data.mcpServers['browser-copilot'];
+  data.mcpServers['browser-pilot'] = {
     command: nodePath,
     args: [serverPath],
     env: {
-      BROWSER_COPILOT_PORT: String(port),
+      BROWSER_PILOT_PORT: String(port),
     },
   };
 
@@ -95,7 +96,7 @@ export function upsertDshCordisPatch(patchPath, { nodePath, serverPath, port }) 
     lines.pop();
   }
 
-  const existingIdx = lines.findIndex((line) => /^\s*-\s*id:\s*['"]?browser-copilot-mcp['"]?\s*$/.test(line));
+  const existingIdx = lines.findIndex((line) => /^\s*-\s*id:\s*['"]?(?:browser-pilot-mcp|browser-copilot-mcp)['"]?\s*$/.test(line));
   if (existingIdx !== -1) {
     const indentMatch = lines[existingIdx].match(/^(\s*)-\s*id:/);
     const indent = indentMatch ? indentMatch[1] : '    ';
@@ -173,9 +174,9 @@ export async function tryReloadExtension({ host = '127.0.0.1', port, token }) {
 export async function runDoctor(options = {}) {
   const homeDir = options.homeDir || os.homedir();
   const projectRoot = options.projectRoot || PROJECT_ROOT;
-  const port = options.port || Number(process.env.BROWSER_COPILOT_PORT?.trim() || DEFAULT_PORT);
+  const port = options.port || Number((process.env.BROWSER_PILOT_PORT || process.env.BROWSER_COPILOT_PORT)?.trim() || DEFAULT_PORT);
   const host = options.host || '127.0.0.1';
-  const tokenFile = options.tokenFile || path.join(projectRoot, '.copilot-token');
+  const tokenFile = options.tokenFile || path.join(projectRoot, '.pilot-token');
   const extCfgFile = options.extensionConfigFile || path.join(projectRoot, 'extension', 'config.local.json');
   const checks = [];
 
@@ -207,7 +208,7 @@ export async function runDoctor(options = {}) {
       : '缺失或不匹配，请运行 npm run setup',
   });
 
-  const installedSkill = path.join(homeDir, '.agents', 'skills', 'browser-copilot', 'SKILL.md');
+  const installedSkill = path.join(homeDir, '.agents', 'skills', 'browser-pilot', 'SKILL.md');
   checks.push({
     name: 'SKILL.md 安装状态',
     status: fs.existsSync(installedSkill) ? 'ok' : 'warn',
@@ -219,16 +220,16 @@ export async function runDoctor(options = {}) {
   const cursorCfg = path.join(homeDir, '.cursor', 'mcp.json');
   const claudeCfg = path.join(homeDir, '.claude.json');
   const configuredClients = [];
-  if (fs.existsSync(antigravityCfg) && fs.readFileSync(antigravityCfg, 'utf8').includes('browser-copilot')) {
+  if (fs.existsSync(antigravityCfg) && fs.readFileSync(antigravityCfg, 'utf8').includes('"browser-pilot"')) {
     configuredClients.push('Antigravity');
   }
-  if (fs.existsSync(dshCfg) && fs.readFileSync(dshCfg, 'utf8').includes('browser-copilot-mcp')) {
+  if (fs.existsSync(dshCfg) && fs.readFileSync(dshCfg, 'utf8').includes('browser-pilot-mcp')) {
     configuredClients.push('dsh');
   }
-  if (fs.existsSync(cursorCfg) && fs.readFileSync(cursorCfg, 'utf8').includes('browser-copilot')) {
+  if (fs.existsSync(cursorCfg) && fs.readFileSync(cursorCfg, 'utf8').includes('"browser-pilot"')) {
     configuredClients.push('Cursor');
   }
-  if (fs.existsSync(claudeCfg) && fs.readFileSync(claudeCfg, 'utf8').includes('browser-copilot')) {
+  if (fs.existsSync(claudeCfg) && fs.readFileSync(claudeCfg, 'utf8').includes('"browser-pilot"')) {
     configuredClients.push('Claude Code');
   }
   checks.push({
@@ -248,10 +249,12 @@ export async function runDoctor(options = {}) {
     const res = await fetch(`http://${host}:${port}/health`, { signal: AbortSignal.timeout(1500) });
     if (res.ok) {
       const h = await res.json();
-      if (h?.service === 'browser-copilot-hub') {
+      if (h?.service === 'browser-pilot-hub') {
         hubHealthy = true;
         extConnected = Boolean(h.extensionConnected);
         hubDetail = `运行中 v${h.version} (pid=${h.pid})`;
+      } else if (h?.service === 'browser-copilot-hub') {
+        hubDetail = `检测到旧版 Hub (pid=${h.pid})，请刷新/重启 AI 客户端以切换到新版 browser-pilot`;
       }
     }
   } catch {
@@ -280,11 +283,28 @@ export async function runSetup(options = {}) {
   const serverPath = path.join(projectRoot, 'server', 'mcp-server.mjs');
   const extensionDir = path.join(projectRoot, 'extension');
 
+  const defaultTokenFile = path.join(projectRoot, '.pilot-token');
+  const legacyTokenFile = path.join(projectRoot, '.copilot-token');
+  if (!options.tokenFile && !fs.existsSync(defaultTokenFile) && fs.existsSync(legacyTokenFile)) {
+    const legacy = fs.readFileSync(legacyTokenFile, 'utf8').trim();
+    if (legacy) {
+      fs.writeFileSync(defaultTokenFile, `${legacy}\n`, { encoding: 'utf8', mode: 0o600 });
+    }
+  }
+
   const config = loadConfig({
     port: options.port,
     tokenFile: options.tokenFile,
     syncExtension: false,
   });
+
+  if (!options.tokenFile && fs.existsSync(defaultTokenFile) && fs.existsSync(legacyTokenFile)) {
+    try {
+      fs.rmSync(legacyTokenFile, { force: true });
+    } catch {
+      // Ignore legacy token cleanup failure
+    }
+  }
 
   if (options.syncExtension !== false) {
     const localCfgPath = options.extensionConfigFile || path.join(extensionDir, 'config.local.json');
@@ -293,9 +313,13 @@ export async function runSetup(options = {}) {
   }
 
   const skillResult = installSkill({
-    sourceDir: path.join(projectRoot, 'skills', 'browser-copilot'),
-    targetDir: path.join(homeDir, '.agents', 'skills', 'browser-copilot'),
+    sourceDir: path.join(projectRoot, 'skills', 'browser-pilot'),
+    targetDir: path.join(homeDir, '.agents', 'skills', 'browser-pilot'),
   });
+  const legacySkillDir = path.join(homeDir, '.agents', 'skills', 'browser-copilot');
+  if (fs.existsSync(legacySkillDir)) {
+    fs.rmSync(legacySkillDir, { recursive: true, force: true });
+  }
 
   const clientOpts = { nodePath, serverPath, port: config.port };
   const antigravityResult = upsertAntigravityMcpConfig(
@@ -377,7 +401,7 @@ if (isMain) {
       .then((res) => {
         console.log('Browser Pilot 安装完成：');
         console.log(`- Node: ${res.nodePath}`);
-        console.log(`- 本机 Hub 端口: ${res.port} (Token 已自动写入 .copilot-token 与 extension/config.local.json)`);
+        console.log(`- 本机 Hub 端口: ${res.port} (Token 已自动写入 .pilot-token 与 extension/config.local.json)`);
         console.log(`- SKILL: [${res.skill.status}] ${res.skill.path}`);
         console.log(`- Antigravity MCP: [${res.antigravity.status}] ${res.antigravity.path}`);
         console.log(`- dsh MCP: [${res.dsh.status}] ${res.dsh.path}`);

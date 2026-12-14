@@ -610,7 +610,7 @@ export async function screenshotAction(params = {}) {
   } finally {
     if (!includeOverlay) {
       chrome.tabs
-        .sendMessage(tabId, { channel: 'browser-copilot-overlay', action: 'setVisibility', visible: true })
+        .sendMessage(tabId, { channel: 'browser-pilot-overlay', action: 'setVisibility', visible: true })
         .catch(() => {});
     }
   }

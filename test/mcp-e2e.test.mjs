@@ -40,7 +40,7 @@ test('MCP stdio server end-to-end tool calls over BridgeHub + Mock Extension WS'
     switch (msg.method) {
       case 'tabs.list':
         return reply({
-          activeCopilotTabId: 42,
+          activePilotTabId: 42,
           tabs: [
             { tabId: 42, windowId: 1, title: 'Docs', url: 'https://example.com', active: true, attached: true, groupTitle: 'Pilot', attachable: true },
           ],
@@ -124,9 +124,9 @@ test('MCP stdio server end-to-end tool calls over BridgeHub + Mock Extension WS'
     args: [MCP_SERVER_PATH],
     env: {
       ...process.env,
-      BROWSER_COPILOT_PORT: String(addr.port),
-      BROWSER_COPILOT_TOKEN: TEST_TOKEN,
-      BROWSER_COPILOT_NO_SPAWN: '1',
+      BROWSER_PILOT_PORT: String(addr.port),
+      BROWSER_PILOT_TOKEN: TEST_TOKEN,
+      BROWSER_PILOT_NO_SPAWN: '1',
     },
   });
 

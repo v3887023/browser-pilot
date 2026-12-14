@@ -3,10 +3,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { HUB_VERSION, loadConfig } from './config.mjs';
 import { BridgeClient } from './bridge-client.mjs';
-import { registerBrowserCopilotTools } from './mcp-tools.mjs';
+import { registerBrowserPilotTools } from './mcp-tools.mjs';
 
 const SERVER_INSTRUCTIONS = [
-  'Browser Copilot controls the user\'s live Edge/Chrome browser with automatic tab attachment and a visual cursor.',
+  'Browser Pilot controls the user\'s live Edge/Chrome browser with automatic tab attachment and a visual cursor.',
   'Fast workflow rules (aim for 2-4 total tool turns):',
   '1. By default, open a fresh tab with browser_open_tab({ url, returnSnapshot: true }) so user tabs are untouched. Only call browser_list_tabs + browser_select_tab when the user explicitly asks to use an existing tab.',
   '2. Combine multi-step form fills, clicks, and waits into ONE browser_batch({ tabId, steps: [...], returnSnapshot: true }) call instead of separate turns.',
@@ -22,7 +22,7 @@ async function main() {
 
   const server = new McpServer(
     {
-      name: 'browser-copilot',
+      name: 'browser-pilot',
       version: HUB_VERSION,
     },
     {
@@ -30,17 +30,17 @@ async function main() {
     }
   );
 
-  registerBrowserCopilotTools(server, bridgeClient);
+  registerBrowserPilotTools(server, bridgeClient);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
   process.stderr.write(
-    `[browser-copilot-mcp] v${HUB_VERSION} stdio ready (hub ${config.host}:${config.port})\n`
+    `[browser-pilot-mcp] v${HUB_VERSION} stdio ready (hub ${config.host}:${config.port})\n`
   );
 
   if (!config.noSpawn) {
     bridgeClient.ensureHub().catch((err) => {
-      process.stderr.write(`[browser-copilot-mcp] hub pre-start warning: ${err?.message || err}\n`);
+      process.stderr.write(`[browser-pilot-mcp] hub pre-start warning: ${err?.message || err}\n`);
     });
   }
 
@@ -62,6 +62,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  process.stderr.write(`[browser-copilot-mcp] fatal: ${err?.stack || err}\n`);
+  process.stderr.write(`[browser-pilot-mcp] fatal: ${err?.stack || err}\n`);
   process.exit(1);
 });

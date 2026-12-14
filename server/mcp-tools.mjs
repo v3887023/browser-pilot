@@ -58,8 +58,9 @@ function formatTabsOutput(data) {
   if (tabs.length === 0) {
     return 'No open browser tabs found.';
   }
-  const activeCopilot = data.activeCopilotTabId ? ` | attachedActive=${data.activeCopilotTabId}` : '';
-  const lines = [`Open tabs: ${tabs.length}${activeCopilot}`];
+  const activePilot = data.activePilotTabId ?? data.activeCopilotTabId;
+  const activeSuffix = activePilot ? ` | attachedActive=${activePilot}` : '';
+  const lines = [`Open tabs: ${tabs.length}${activeSuffix}`];
   for (const t of tabs) {
     const flags = [];
     if (t.active) flags.push('active');
@@ -73,7 +74,7 @@ function formatTabsOutput(data) {
   return lines.join('\n');
 }
 
-export function registerBrowserCopilotTools(server, bridgeClient) {
+export function registerBrowserPilotTools(server, bridgeClient) {
   const wrap = (handler) => async (args) => {
     try {
       return await handler(args || {});
@@ -137,9 +138,9 @@ export function registerBrowserCopilotTools(server, bridgeClient) {
 
   server.tool(
     'browser_close_tab',
-    'Close a browser tab (defaults to the current Copilot target tab) and clean up debugger state.',
+    'Close a browser tab (defaults to the current Pilot target tab) and clean up debugger state.',
     {
-      tabId: z.number().int().optional().describe('Tab ID to close. Omit to close the current active Copilot tab.'),
+      tabId: z.number().int().optional().describe('Tab ID to close. Omit to close the current active Pilot tab.'),
     },
     wrap(async ({ tabId }) => {
       const data = await bridgeClient.call('tabs.close', { tabId });
@@ -167,7 +168,7 @@ export function registerBrowserCopilotTools(server, bridgeClient) {
     'browser_snapshot',
     'Capture a compact, token-efficient accessibility snapshot with @e1/@e2 interactive element refs. Supports keyword filtering and incremental diff mode.',
     {
-      tabId: z.number().int().optional().describe('Target tabId (defaults to current Copilot tab or active tab).'),
+      tabId: z.number().int().optional().describe('Target tabId (defaults to current Pilot tab or active tab).'),
       filter: z.string().optional().describe('Case-insensitive keyword filter across role, name, and value.'),
       interactiveOnly: z.boolean().optional().default(true).describe('Keep interactive elements and key headings/dialogs.'),
       maxElements: z.number().int().min(1).max(400).optional().default(150).describe('Max elements to return.'),
@@ -335,7 +336,7 @@ export function registerBrowserCopilotTools(server, bridgeClient) {
 
   server.tool(
     'browser_screenshot',
-    'Capture a screenshot of the target tab (defaults to hiding the Copilot overlay for a clean capture).',
+    'Capture a screenshot of the target tab (defaults to hiding the Pilot overlay for a clean capture).',
     {
       tabId: z.number().int().optional(),
       fullPage: z.boolean().optional().default(false),

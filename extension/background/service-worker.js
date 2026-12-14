@@ -11,7 +11,7 @@ import {
   detachTab,
   getAttachedTabIds,
   handleDebuggerEvent,
-  isCopilotFaviconUrl,
+  isPilotFaviconUrl,
   isTabDetaching,
   markTabDetaching,
   registerOverlayPort,
@@ -40,7 +40,7 @@ import {
   waitAction,
 } from './action-executor.js';
 
-const KEEPALIVE_ALARM = 'copilot-keepalive';
+const KEEPALIVE_ALARM = 'pilot-keepalive';
 const DEFAULT_SETTINGS = {
   port: 19222,
   token: '',
@@ -347,7 +347,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       await chrome.storage.session.remove([`refs_${tabId}`, `snap_${tabId}`]);
       await chrome.storage.session.set({ [key]: nextBase });
     }
-  } else if (changeInfo.status === 'complete' || (changeInfo.favIconUrl && !isCopilotFaviconUrl(changeInfo.favIconUrl))) {
+  } else if (changeInfo.status === 'complete' || (changeInfo.favIconUrl && !isPilotFaviconUrl(changeInfo.favIconUrl))) {
     const attached = await getAttachedTabIds();
     if (attached.has(tabId)) {
       if (changeInfo.status === 'complete') {
@@ -379,7 +379,7 @@ chrome.debugger.onDetach.addListener(async (source) => {
 });
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name === 'browser-copilot-overlay' && Number.isInteger(port.sender?.tab?.id)) {
+  if (port.name === 'browser-pilot-overlay' && Number.isInteger(port.sender?.tab?.id)) {
     registerOverlayPort(port.sender.tab.id, port);
   }
 });

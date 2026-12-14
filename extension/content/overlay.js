@@ -1,11 +1,12 @@
 (() => {
-  if (window.__BROWSER_COPILOT_OVERLAY_INSTALLED__) {
+  if (window.__BROWSER_PILOT_OVERLAY_INSTALLED__) {
     return;
   }
-  window.__BROWSER_COPILOT_OVERLAY_INSTALLED__ = true;
+  window.__BROWSER_PILOT_OVERLAY_INSTALLED__ = true;
 
-  const ROOT_ID = '__browser-copilot-root__';
-  const FAVICON_MARKER = 'browser-copilot-favicon';
+  const ROOT_ID = '__browser-pilot-root__';
+  const FAVICON_MARKER = 'browser-pilot-favicon';
+  const LEGACY_FAVICON_MARKER = 'browser-copilot-favicon';
   const CURSOR_SIZE = 26;
   // Pointer tip inside the 26x26 SVG (path tip ~3.2/18 * 26 = 4.6px)
   const CURSOR_HOTSPOT = 4.6;
@@ -343,7 +344,7 @@
   function ensureOverlayPort() {
     if (state.port || !chrome.runtime?.id) return;
     try {
-      const port = chrome.runtime.connect({ name: 'browser-copilot-overlay' });
+      const port = chrome.runtime.connect({ name: 'browser-pilot-overlay' });
       state.port = port;
       port.onDisconnect.addListener(async () => {
         if (state.port === port) {
@@ -767,12 +768,18 @@
 
   let pendingFaviconRestores = [];
 
-  function isCopilotFaviconHref(href) {
+  function isPilotFaviconHref(href) {
     if (typeof href !== 'string' || !href.startsWith('data:image/svg+xml')) {
       return false;
     }
     try {
-      return href.includes(FAVICON_MARKER) || decodeURIComponent(href).includes(FAVICON_MARKER);
+      const decoded = decodeURIComponent(href);
+      return (
+        href.includes(FAVICON_MARKER) ||
+        decoded.includes(FAVICON_MARKER) ||
+        href.includes(LEGACY_FAVICON_MARKER) ||
+        decoded.includes(LEGACY_FAVICON_MARKER)
+      );
     } catch {
       return false;
     }
@@ -782,7 +789,7 @@
     const items = pendingFaviconRestores;
     pendingFaviconRestores = [];
     for (const item of items) {
-      if (item.created || isCopilotFaviconHref(item.link.getAttribute('href'))) {
+      if (item.created || isPilotFaviconHref(item.link.getAttribute('href'))) {
         item.link.remove();
       } else if (item.link.rel === 'apple-touch-icon') {
         item.link.rel = item.origRel;
@@ -799,7 +806,7 @@
     if (links.length > 0) {
       for (const link of links) {
         const cur = link.getAttribute('href') || '';
-        if (!isCopilotFaviconHref(cur) && link.dataset.bcBadge !== '1') {
+        if (!isPilotFaviconHref(cur) && link.dataset.bcBadge !== '1') {
           if (link.hasAttribute('href')) {
             link.dataset.bcOrigHref = cur;
           } else {
@@ -836,11 +843,11 @@
       if (seen.has(link)) continue;
       seen.add(link);
       const cur = link.getAttribute('href') || '';
-      if (link.dataset.bcBadge !== '1' && !isCopilotFaviconHref(cur)) continue;
+      if (link.dataset.bcBadge !== '1' && !isPilotFaviconHref(cur)) continue;
 
       const created =
         link.dataset.bcCreated === '1' ||
-        (!link.dataset.bcOrigHref && link.dataset.bcNoOrigHref !== '1' && isCopilotFaviconHref(cur));
+        (!link.dataset.bcOrigHref && link.dataset.bcNoOrigHref !== '1' && isPilotFaviconHref(cur));
       const origRel = link.dataset.bcOrigRel || link.getAttribute('rel') || 'icon';
 
       pendingFaviconRestores.push({ link, origRel, created });
@@ -1021,7 +1028,7 @@
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || message.channel !== 'browser-copilot-overlay') {
+    if (!message || message.channel !== 'browser-pilot-overlay') {
       return false;
     }
     (async () => {

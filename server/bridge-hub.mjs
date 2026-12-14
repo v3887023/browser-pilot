@@ -115,7 +115,7 @@ export class BridgeHub {
     if (req.method === 'GET' && url.pathname === '/health') {
       return sendJson(res, 200, {
         ok: true,
-        service: 'browser-copilot-hub',
+        service: 'browser-pilot-hub',
         version: HUB_VERSION,
         pid: process.pid,
         extensionConnected: this.isExtensionConnected(),
@@ -266,7 +266,7 @@ export class BridgeHub {
       if (this.extensionWs === ws) {
         this.extensionWs = null;
         this.extensionInfo = null;
-        this._rejectAllPending('Browser Copilot extension disconnected');
+        this._rejectAllPending('Browser Pilot extension disconnected');
       }
     });
 
@@ -285,7 +285,7 @@ export class BridgeHub {
       }
       this.extensionWs = null;
       this.extensionInfo = null;
-      this._rejectAllPending('Browser Copilot extension heartbeat timed out');
+      this._rejectAllPending('Browser Pilot extension heartbeat timed out');
       return;
     }
     try {
@@ -307,7 +307,7 @@ export class BridgeHub {
     if (!this.isExtensionConnected()) {
       return Promise.reject(
         new Error(
-          'Browser Copilot extension is not connected. Open Edge/Chrome and verify the Browser Copilot extension is enabled in edge://extensions/.'
+          'Browser Pilot extension is not connected. Open Edge/Chrome and verify the Browser Pilot extension is enabled in edge://extensions/.'
         )
       );
     }

@@ -25,7 +25,7 @@ export class BridgeClient {
       });
       if (!res.ok) return null;
       const data = await res.json();
-      if (data?.service !== 'browser-copilot-hub') return null;
+      if (data?.service !== 'browser-pilot-hub') return null;
       return data;
     } catch {
       return null;
@@ -59,7 +59,7 @@ export class BridgeClient {
     if (this.localHub) {
       return {
         ok: true,
-        service: 'browser-copilot-hub',
+        service: 'browser-pilot-hub',
         version: HUB_VERSION,
         pid: process.pid,
         extensionConnected: this.localHub.isExtensionConnected(),
@@ -90,7 +90,7 @@ export class BridgeClient {
 
     if (this.config.noSpawn) {
       throw new Error(
-        `BridgeHub is not reachable at ${this.baseUrl} and BROWSER_COPILOT_NO_SPAWN=1 is set.`
+        `BridgeHub is not reachable at ${this.baseUrl} and BROWSER_PILOT_NO_SPAWN=1 is set.`
       );
     }
 
@@ -107,7 +107,7 @@ export class BridgeClient {
       await this.waitForExtensionIfFresh(2500);
       return {
         ok: true,
-        service: 'browser-copilot-hub',
+        service: 'browser-pilot-hub',
         version: HUB_VERSION,
         pid: process.pid,
         extensionConnected: hub.isExtensionConnected(),
