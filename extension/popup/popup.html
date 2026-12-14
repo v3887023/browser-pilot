@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Browser Copilot</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="../icons/icon-on-48.png" alt="Browser Copilot" class="logo">
+      <div>
+        <h1>Browser Copilot</h1>
+        <p class="subtitle">本地 MCP 浏览器接管</p>
+      </div>
+    </div>
+    <span id="status-pill" class="pill disconnected">未连接</span>
+  </header>
+
+  <section class="card">
+    <label class="checkbox-row">
+      <input id="autogroup-input" type="checkbox" checked>
+      <span>将 AI 新建的标签页归入专属「Copilot」标签组</span>
+    </label>
+
+    <details class="advanced">
+      <summary>高级设置（已自动配对本地 Token）</summary>
+      <div class="advanced-body">
+        <div class="field">
+          <label for="port-input">本地 Hub 端口</label>
+          <input id="port-input" type="number" min="1" max="65535" value="19222">
+        </div>
+
+        <div class="field">
+          <label for="token-input">连接 Token</label>
+          <div class="token-row">
+            <input id="token-input" type="password" placeholder="已自动从 config.local.json 读取">
+            <button id="toggle-token-btn" type="button" class="btn-ghost">显示</button>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <div id="error-box" class="error-box hidden"></div>
+
+    <div class="actions">
+      <button id="save-btn" type="button" class="btn-primary">保存并重连</button>
+      <button id="refresh-btn" type="button" class="btn-secondary">刷新状态</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>已接管标签页 (<span id="attached-count">0</span>)</h2>
+      <button id="detach-all-btn" type="button" class="btn-link">全部断开</button>
+    </div>
+    <ul id="attached-list" class="tab-list">
+      <li class="empty">暂无已附着标签页（AI 操作时会自动接管）</li>
+    </ul>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

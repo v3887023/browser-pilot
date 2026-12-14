@@ -1,0 +1,20 @@
+{
+  "name": "browser-copilot-mcp",
+  "version": "1.0.0",
+  "description": "Edge/Chrome Manifest V3 browser takeover extension + local MCP server with visual cursor overlay",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server/mcp-server.mjs",
+    "setup": "node scripts/setup.mjs",
+    "update": "node scripts/setup.mjs --reload",
+    "generate-icons": "node scripts/generate-icons.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:live": "node scripts/live-regression.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "ws": "^8.18.0",
+    "zod": "^3.24.0"
+  }
+}

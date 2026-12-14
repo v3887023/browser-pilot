@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  installSkill,
+  runSetup,
+  upsertAntigravityMcpConfig,
+  upsertDshCordisPatch,
+} from '../scripts/setup.mjs';
+import { PROJECT_ROOT } from '../server/config.mjs';
+
+test('installSkill copies SKILL.md into target directory', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-skill-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const targetDir = path.join(tmp, '.agents', 'skills', 'browser-copilot');
+  const res = installSkill({
+    sourceDir: path.join(PROJECT_ROOT, 'skills', 'browser-copilot'),
+    targetDir,
+  });
+
+  assert.equal(res.status, 'installed');
+  assert.equal(fs.existsSync(path.join(targetDir, 'SKILL.md')), true);
+});
+
+test('upsertAntigravityMcpConfig preserves existing servers and omits hardcoded token', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-ag-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const missingPath = path.join(tmp, 'no-gemini', 'config', 'mcp_config.json');
+  assert.equal(
+    upsertAntigravityMcpConfig(missingPath, { nodePath: 'node', serverPath: 's.mjs', port: 19222 }).status,
+    'skipped'
+  );
+
+  const cfgPath = path.join(tmp, '.gemini', 'config', 'mcp_config.json');
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify({ mcpServers: { pencil: { command: 'pencil.exe', args: [] } } }, null, 2),
+    'utf8'
+  );
+
+  const res = upsertAntigravityMcpConfig(cfgPath, {
+    nodePath: 'D:\\nodejs\\node.exe',
+    serverPath: 'G:\\repo\\server\\mcp-server.mjs',
+    port: 19222,
+  });
+  assert.equal(res.status, 'updated');
+
+  const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  assert.deepEqual(parsed.mcpServers.pencil, { command: 'pencil.exe', args: [] });
+  assert.deepEqual(parsed.mcpServers['browser-copilot'], {
+    command: 'D:\\nodejs\\node.exe',
+    args: ['G:\\repo\\server\\mcp-server.mjs'],
+    env: { BROWSER_COPILOT_PORT: '19222' },
+  });
+  assert.equal('BROWSER_COPILOT_TOKEN' in parsed.mcpServers['browser-copilot'].env, false);
+});
+
+test('upsertDshCordisPatch inserts, updates idempotently, and preserves comments & other entries', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-dsh-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const patchPath = path.join(tmp, 'cordis.patch.yml');
+  assert.equal(
+    upsertDshCordisPatch(patchPath, { nodePath: 'node', serverPath: 's.mjs', port: 19222 }).status,
+    'skipped'
+  );
+
+  // Case 1: existing - insert: section with pencil + comment
+  fs.writeFileSync(
+    patchPath,
+    [
+      '# Keep this comment',
+      '- id: ui-chat',
+      '  config:',
+      '    enabled: true',
+      '- insert:',
+      '    - id: cc-switch-mcp-pencil',
+      "      name: '@deepseek-ai/dsh-mcp-client'",
+      '      config:',
+      '        serverName: pencil',
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+
+  upsertDshCordisPatch(patchPath, {
+    nodePath: 'D:\\nodejs\\node.exe',
+    serverPath: 'G:\\repo\\server\\mcp-server.mjs',
+    port: 19222,
+  });
+
+  const first = fs.readFileSync(patchPath, 'utf8');
+  assert.match(first, /# Keep this comment/);
+  assert.match(first, /id: cc-switch-mcp-pencil/);
+  assert.match(first, /id: browser-copilot-mcp/);
+  assert.doesNotMatch(first, /BROWSER_COPILOT_TOKEN/);
+
+  // Case 2: updating existing block replaces it cleanly without duplicating
+  upsertDshCordisPatch(patchPath, {
+    nodePath: 'C:\\Program Files\\nodejs\\node.exe',
+    serverPath: 'C:\\tools\\server\\mcp-server.mjs',
+    port: 19333,
+  });
+  const second = fs.readFileSync(patchPath, 'utf8');
+  assert.equal(second.match(/id: browser-copilot-mcp/g)?.length, 1);
+  assert.match(second, /BROWSER_COPILOT_PORT: '19333'/);
+  assert.match(second, /id: cc-switch-mcp-pencil/);
+});
+
+test('runSetup provisions token, local config, skill, and MCP entries in isolated homeDir', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-runsetup-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const homeDir = path.join(tmp, 'home');
+  fs.mkdirSync(path.join(homeDir, '.gemini', 'config'), { recursive: true });
+  fs.mkdirSync(path.join(homeDir, '.dsh', 'profiles', 'desktop'), { recursive: true });
+  fs.writeFileSync(path.join(homeDir, '.dsh', 'profiles', 'desktop', 'cordis.patch.yml'), '- id: ui-chat\n', 'utf8');
+
+  const tokenFile = path.join(tmp, '.copilot-token');
+  const extensionConfigFile = path.join(tmp, 'config.local.json');
+
+  const res = await runSetup({
+    homeDir,
+    nodePath: process.execPath,
+    port: 19222,
+    tokenFile,
+    extensionConfigFile,
+  });
+
+  assert.equal(res.skill.status, 'installed');
+  assert.equal(res.antigravity.status, 'updated');
+  assert.equal(res.dsh.status, 'updated');
+  assert.equal(fs.existsSync(tokenFile), true);
+  assert.equal(fs.existsSync(extensionConfigFile), true);
+
+  const extCfg = JSON.parse(fs.readFileSync(extensionConfigFile, 'utf8'));
+  assert.equal(extCfg.port, 19222);
+  assert.equal(extCfg.token, fs.readFileSync(tokenFile, 'utf8').trim());
+});
