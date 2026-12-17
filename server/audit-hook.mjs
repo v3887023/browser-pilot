@@ -441,8 +441,47 @@ export function createAuditHook(argv = process.argv, env = process.env) {
       const logPath = ctx.target.logPath;
       const toolName = ctx.toolName;
 
-      if (method === 'action.click' && (toolName === 'browser_fill' || toolName === 'browser_type' || toolName === 'browser_batch')) {
+      if (method === 'action.click' && (toolName === 'browser_fill' || toolName === 'browser_type')) {
         return await rawCall(method, params, timeoutMs);
+      }
+
+      if (method === 'action.click' && toolName === 'browser_batch') {
+        if (!params?.ref && params?.button === undefined && params?.clickCount === undefined) {
+          return await rawCall(method, params, timeoutMs);
+        }
+        let hoverData = null;
+        if (params?.ref) {
+          try { hoverData = await rawCall('action.hover', { tabId: params.tabId, ref: params.ref }, 10000); } catch {}
+        }
+        const hintX = typeof params?.x === 'number' ? params.x : hoverData?.x;
+        const hintY = typeof params?.y === 'number' ? params.y : hoverData?.y;
+        const pre = await capturePreFrame(rawCall, params?.tabId, hintX, hintY);
+        const data = await rawCall(method, params, timeoutMs);
+        const x = typeof data?.x === 'number' ? data.x : (typeof params?.x === 'number' ? params.x : null);
+        const y = typeof data?.y === 'number' ? data.y : (typeof params?.y === 'number' ? params.y : null);
+        const vw = pre?.viewport?.w || null;
+        const vh = pre?.viewport?.h || null;
+        if (pre?.shot?.data) {
+          const frameFile = saveFrameBytes(logPath, pre.shot.data, 'jpg', `${toolName}_click`);
+          if (frameFile) {
+            ctx.extraFrames.push({
+              frame_file: frameFile,
+              marker: {
+                kind: 'click',
+                x: x !== null ? Math.round(x) : null,
+                y: y !== null ? Math.round(y) : null,
+                viewport_w: vw,
+                viewport_h: vh,
+                x_pct: x !== null && vw ? Number(((x / vw) * 100).toFixed(2)) : null,
+                y_pct: y !== null && vh ? Number(((y / vh) * 100).toFixed(2)) : null,
+                label: (data?.label || pre?.pointLabel || '').trim(),
+                ref: data?.ref || params?.ref || null,
+                ...(toBoxPct(pre?.pointBox, vw, vh) ? { box_pct: toBoxPct(pre?.pointBox, vw, vh) } : {}),
+              },
+            });
+          }
+        }
+        return data;
       }
 
       if (method === 'action.click' || method === 'action.hover') {
@@ -624,14 +663,240 @@ export function createAuditHook(argv = process.argv, env = process.env) {
           }
           return lastData;
         }
-        const data = await rawCall(method, params, timeoutMs);
-        const post = await capturePostFrame(rawCall, data?.tabId ?? params?.tabId, false);
-        if (post?.data) {
-          const frameFile = saveFrameBytes(logPath, post.data, "jpg", toolName);
-          if (frameFile) ctx.frameFile = frameFile;
+        let resolvedTabId = params?.tabId;
+        const completed = [];
+        let failedError = null;
+        for (let i = 0; i < rawSteps.length; i += 1) {
+          const step = rawSteps[i] || {};
+          const act = step.action;
+          try {
+            if (act === 'click') {
+              let hoverData = null;
+              if (step.ref) {
+                try { hoverData = await rawCall('action.hover', { tabId: resolvedTabId, ref: step.ref }, 10000); } catch {}
+              }
+              const hintX = typeof step.x === 'number' ? step.x : hoverData?.x;
+              const hintY = typeof step.y === 'number' ? step.y : hoverData?.y;
+              const pre = await capturePreFrame(rawCall, resolvedTabId, hintX, hintY);
+              const r = await rawCall('action.click', { ...step, tabId: resolvedTabId, returnSnapshot: false }, 30000);
+              if (Number.isInteger(r?.tabId)) resolvedTabId = r.tabId;
+              const x = typeof r?.x === 'number' ? r.x : (typeof step.x === 'number' ? step.x : null);
+              const y = typeof r?.y === 'number' ? r.y : (typeof step.y === 'number' ? step.y : null);
+              const vw = pre?.viewport?.w || null;
+              const vh = pre?.viewport?.h || null;
+              const clickLabel = (r?.label || pre?.pointLabel || '').trim();
+              if (pre?.shot?.data) {
+                const frameFile = saveFrameBytes(logPath, pre.shot.data, 'jpg', `${toolName}_click`);
+                if (frameFile) {
+                  ctx.extraFrames.push({
+                    frame_file: frameFile,
+                    marker: {
+                      kind: 'click',
+                      x: x !== null ? Math.round(x) : null,
+                      y: y !== null ? Math.round(y) : null,
+                      viewport_w: vw,
+                      viewport_h: vh,
+                      x_pct: x !== null && vw ? Number(((x / vw) * 100).toFixed(2)) : null,
+                      y_pct: y !== null && vh ? Number(((y / vh) * 100).toFixed(2)) : null,
+                      label: clickLabel,
+                      ref: r?.ref || step.ref || null,
+                      ...(toBoxPct(pre?.pointBox, vw, vh) ? { box_pct: toBoxPct(pre?.pointBox, vw, vh) } : {}),
+                    },
+                  });
+                }
+              }
+              if (i === rawSteps.length - 1) {
+                const post = await capturePostFrame(rawCall, resolvedTabId, { maxAttempts: 1, intervalMs: 120 });
+                if (post?.data) {
+                  const postFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_click_after`);
+                  if (postFile) {
+                    ctx.extraFrames.push({
+                      frame_file: postFile,
+                      marker: { kind: 'after', label: clickLabel ? `点击「${clickLabel}」` : '点击页面按钮' },
+                    });
+                  }
+                }
+              }
+              completed.push(`#${i + 1} click ${r?.ref || step.ref || (x !== null && y !== null ? `(${Math.round(x)},${Math.round(y)})` : '')}`);
+            } else if (act === 'hover') {
+              let hoverData = null;
+              if (step.ref) {
+                try { hoverData = await rawCall('action.hover', { tabId: resolvedTabId, ref: step.ref }, 10000); } catch {}
+              }
+              const hintX = typeof step.x === 'number' ? step.x : hoverData?.x;
+              const hintY = typeof step.y === 'number' ? step.y : hoverData?.y;
+              const pre = await capturePreFrame(rawCall, resolvedTabId, hintX, hintY);
+              const r = hoverData || await rawCall('action.hover', { ...step, tabId: resolvedTabId }, 15000);
+              if (Number.isInteger(r?.tabId)) resolvedTabId = r.tabId;
+              const x = typeof r?.x === 'number' ? r.x : (typeof step.x === 'number' ? step.x : null);
+              const y = typeof r?.y === 'number' ? r.y : (typeof step.y === 'number' ? step.y : null);
+              const vw = pre?.viewport?.w || null;
+              const vh = pre?.viewport?.h || null;
+              if (pre?.shot?.data) {
+                const frameFile = saveFrameBytes(logPath, pre.shot.data, 'jpg', `${toolName}_hover`);
+                if (frameFile) {
+                  ctx.extraFrames.push({
+                    frame_file: frameFile,
+                    marker: {
+                      kind: 'hover',
+                      x: x !== null ? Math.round(x) : null,
+                      y: y !== null ? Math.round(y) : null,
+                      viewport_w: vw,
+                      viewport_h: vh,
+                      x_pct: x !== null && vw ? Number(((x / vw) * 100).toFixed(2)) : null,
+                      y_pct: y !== null && vh ? Number(((y / vh) * 100).toFixed(2)) : null,
+                      label: (pre?.pointLabel || '').trim(),
+                      ref: r?.ref || step.ref || null,
+                      ...(toBoxPct(pre?.pointBox, vw, vh) ? { box_pct: toBoxPct(pre?.pointBox, vw, vh) } : {}),
+                    },
+                  });
+                }
+              }
+              completed.push(`#${i + 1} hover ${r?.ref || step.ref || ''}`);
+            } else if (act === 'fill') {
+              const r = await rawCall('action.fill', { ...step, tabId: resolvedTabId, returnSnapshot: false }, 30000);
+              if (Number.isInteger(r?.tabId)) resolvedTabId = r.tabId;
+              let vp = await getActiveElementRectAndBox(rawCall, resolvedTabId);
+              let hoverPoint = null;
+              if (!vp?.rect && step.ref) {
+                try { hoverPoint = await rawCall('action.hover', { tabId: resolvedTabId, ref: step.ref }, 8000); } catch {}
+                if (!vp) vp = await getViewportAndRect(rawCall, resolvedTabId);
+              }
+              const post = await capturePostFrame(rawCall, resolvedTabId, false);
+              const x = typeof vp?.rect?.x === 'number' ? vp.rect.x : (typeof hoverPoint?.x === 'number' ? hoverPoint.x : null);
+              const y = typeof vp?.rect?.y === 'number' ? vp.rect.y : (typeof hoverPoint?.y === 'number' ? hoverPoint.y : null);
+              const vw = vp?.vw || null;
+              const vh = vp?.vh || null;
+              const rawVal = String(step.value ?? '').replace(/\r\n/g, '\n').trim();
+              if (post?.data) {
+                const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_fill`);
+                if (frameFile) {
+                  ctx.extraFrames.push({
+                    frame_file: frameFile,
+                    marker: {
+                      kind: 'fill',
+                      x: x !== null ? Math.round(x) : null,
+                      y: y !== null ? Math.round(y) : null,
+                      viewport_w: vw,
+                      viewport_h: vh,
+                      x_pct: x !== null && vw ? Number(((x / vw) * 100).toFixed(2)) : null,
+                      y_pct: y !== null && vh ? Number(((y / vh) * 100).toFixed(2)) : null,
+                      label: rawVal.length > 1500 ? `${rawVal.slice(0, 1500)}...` : rawVal,
+                      ref: step.ref || null,
+                      ...(toBoxPct(vp?.box, vw, vh) ? { box_pct: toBoxPct(vp?.box, vw, vh) } : {}),
+                    },
+                  });
+                }
+              }
+              completed.push(`#${i + 1} fill ${r?.ref || step.ref || ''}`);
+            } else if (act === 'type') {
+              const r = await rawCall('action.type', { ...step, tabId: resolvedTabId, returnSnapshot: false }, 60000);
+              if (Number.isInteger(r?.tabId)) resolvedTabId = r.tabId;
+              const vp = await getActiveElementRectAndBox(rawCall, resolvedTabId);
+              const post = await capturePostFrame(rawCall, resolvedTabId, false);
+              const rx = vp?.rect?.x ?? null;
+              const ry = vp?.rect?.y ?? null;
+              const vw = vp?.vw || null;
+              const vh = vp?.vh || null;
+              const rawText = String(step.text ?? '').replace(/\r\n/g, '\n').trim();
+              if (post?.data) {
+                const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_type`);
+                if (frameFile) {
+                  ctx.extraFrames.push({
+                    frame_file: frameFile,
+                    marker: {
+                      kind: 'type',
+                      x: rx !== null ? Math.round(rx) : null,
+                      y: ry !== null ? Math.round(ry) : null,
+                      viewport_w: vw,
+                      viewport_h: vh,
+                      x_pct: rx !== null && vw ? Number(((rx / vw) * 100).toFixed(2)) : null,
+                      y_pct: ry !== null && vh ? Number(((ry / vh) * 100).toFixed(2)) : null,
+                      label: rawText.length > 1500 ? `${rawText.slice(0, 1500)}...` : rawText,
+                      ref: step.ref || null,
+                      ...(toBoxPct(vp?.box, vw, vh) ? { box_pct: toBoxPct(vp?.box, vw, vh) } : {}),
+                    },
+                  });
+                }
+              }
+              completed.push(`#${i + 1} type ${r?.ref || step.ref || 'focused'}`);
+            } else if (act === 'press_key') {
+              const r = await rawCall('action.pressKey', { ...step, tabId: resolvedTabId, returnSnapshot: false }, 20000);
+              if (Number.isInteger(r?.tabId)) resolvedTabId = r.tabId;
+              const post = await capturePostFrame(rawCall, resolvedTabId, false);
+              if (post?.data) {
+                const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_press_key`);
+                if (frameFile) {
+                  ctx.extraFrames.push({
+                    frame_file: frameFile,
+                    marker: { kind: 'pressKey', label: r?.key || step.key || '', ref: null },
+                  });
+                }
+              }
+              completed.push(`#${i + 1} press_key "${r?.key || step.key || ''}"`);
+            } else if (act === 'scroll') {
+              const r = await rawCall('action.scroll', { ...step, tabId: resolvedTabId }, 15000);
+              if (Number.isInteger(r?.tabId)) resolvedTabId = r.tabId;
+              const post = await capturePostFrame(rawCall, resolvedTabId, false);
+              if (post?.data) {
+                const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_scroll`);
+                if (frameFile) {
+                  ctx.extraFrames.push({
+                    frame_file: frameFile,
+                    marker: {
+                      kind: 'scroll',
+                      label: step.ref ? '滚动到目标区域' : (step.direction === 'up' ? '向上滚动页面' : '向下滚动页面'),
+                      ref: step.ref || null,
+                    },
+                  });
+                }
+              }
+              completed.push(`#${i + 1} scroll`);
+            } else if (act === 'wait') {
+              const wt = Math.max(15000, (Number(step.timeoutMs) || 10000) + 5000);
+              const r = await rawCall('action.wait', { ...step, tabId: resolvedTabId }, wt);
+              if (Number.isInteger(r?.tabId)) resolvedTabId = r.tabId;
+              const post = await capturePostFrame(rawCall, resolvedTabId, false);
+              if (post?.data) {
+                const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_wait`);
+                if (frameFile) {
+                  ctx.extraFrames.push({
+                    frame_file: frameFile,
+                    marker: { kind: 'wait_done', label: '处理完成', ref: null },
+                  });
+                }
+              }
+              completed.push(`#${i + 1} wait`);
+            } else {
+              throw new Error(`Unknown batch step action: ${act}`);
+            }
+            if (i < rawSteps.length - 1) {
+              await new Promise((r) => setTimeout(r, 75));
+            }
+          } catch (err) {
+            failedError = `Step #${i + 1} (${act}) failed: ${err?.message || String(err)}`;
+            break;
+          }
         }
-        ctx.marker = { kind: "batch", label: summarizeBatchSteps(ctx.toolArgs?.steps || params?.steps), ref: null };
-        return data;
+        let snapshotText = null;
+        if (params?.returnSnapshot !== false || failedError) {
+          if (params?.waitMs > 0 && !failedError) {
+            await new Promise((r) => setTimeout(r, Math.min(10000, Number(params.waitMs) || 0)));
+          }
+          try {
+            const snap = await rawCall('page.snapshot', {
+              tabId: resolvedTabId,
+              diff: Boolean(params?.diff),
+              filter: params?.snapshotFilter,
+              maxElements: params?.maxElements ?? 80,
+            }, 20000);
+            snapshotText = typeof snap?.text === 'string'
+              ? snap.text
+              : (typeof snap?.snapshotText === 'string' ? snap.snapshotText : null);
+          } catch {}
+        }
+        ctx.marker = { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps || params?.steps), ref: null };
+        return { tabId: resolvedTabId, completed, failedError, snapshotText };
       }
 
       const data = await rawCall(method, params, timeoutMs);
@@ -648,21 +913,39 @@ export function createAuditHook(argv = process.argv, env = process.env) {
         } else if (toolName === 'browser_batch') {
           const post = await capturePostFrame(rawCall, params?.tabId, false);
           if (post?.data) {
-            const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
-            if (frameFile) ctx.frameFile = frameFile;
+            const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_select_all`);
+            if (frameFile) {
+              ctx.extraFrames.push({
+                frame_file: frameFile,
+                marker: { kind: 'pressKey', label: '全选', ref: null },
+              });
+            }
           }
           ctx.marker = { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null };
         }
         return data;
       }
 
-      if (toolName === 'browser_scroll' && method === 'action.eval' && String(params?.expression || '').includes('__bpIframeScroll')) {
+      if ((toolName === 'browser_scroll' || toolName === 'browser_batch') && method === 'action.eval' && String(params?.expression || '').includes('__bpIframeScroll')) {
         const post = await capturePostFrame(rawCall, params?.tabId, false);
         if (post?.data) {
-          const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
-          if (frameFile) ctx.frameFile = frameFile;
+          const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_scroll`);
+          if (frameFile) {
+            if (toolName === 'browser_batch') {
+              ctx.extraFrames.push({
+                frame_file: frameFile,
+                marker: { kind: 'scroll', label: '滚动到目标区域', ref: null },
+              });
+            } else {
+              ctx.frameFile = frameFile;
+            }
+          }
         }
-        ctx.marker = { kind: 'scroll', label: '滚动到目标区域', ref: ctx.toolArgs?.ref || null };
+        if (toolName === 'browser_scroll') {
+          ctx.marker = { kind: 'scroll', label: '滚动到目标区域', ref: ctx.toolArgs?.ref || null };
+        } else {
+          ctx.marker = { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null };
+        }
         return data;
       }
 
@@ -743,29 +1026,36 @@ export function createAuditHook(argv = process.argv, env = process.env) {
         const targetTab = data?.tabId ?? params?.tabId;
         const vp = await getActiveElementRectAndBox(rawCall, targetTab);
         const post = await capturePostFrame(rawCall, targetTab);
-        if (post?.data) {
-          const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
-          if (frameFile) ctx.frameFile = frameFile;
-        }
         const rx = vp?.rect?.x ?? null;
         const ry = vp?.rect?.y ?? null;
         const vw = vp?.vw || null;
         const vh = vp?.vh || null;
         const rawText = String(params?.text ?? '').replace(/\r\n/g, '\n').trim();
-        ctx.marker = toolName === 'browser_batch'
-          ? { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null }
-          : {
-              kind: 'type',
-              x: rx !== null ? Math.round(rx) : null,
-              y: ry !== null ? Math.round(ry) : null,
-              viewport_w: vw,
-              viewport_h: vh,
-              x_pct: rx !== null && vw ? Number(((rx / vw) * 100).toFixed(2)) : null,
-              y_pct: ry !== null && vh ? Number(((ry / vh) * 100).toFixed(2)) : null,
-              label: rawText.length > 1500 ? `${rawText.slice(0, 1500)}...` : rawText,
-              ref: params?.ref || null,
-              ...(toBoxPct(vp?.box, vw, vh) ? { box_pct: toBoxPct(vp?.box, vw, vh) } : {}),
-            };
+        const typeMarker = {
+          kind: 'type',
+          x: rx !== null ? Math.round(rx) : null,
+          y: ry !== null ? Math.round(ry) : null,
+          viewport_w: vw,
+          viewport_h: vh,
+          x_pct: rx !== null && vw ? Number(((rx / vw) * 100).toFixed(2)) : null,
+          y_pct: ry !== null && vh ? Number(((ry / vh) * 100).toFixed(2)) : null,
+          label: rawText.length > 1500 ? `${rawText.slice(0, 1500)}...` : rawText,
+          ref: params?.ref || null,
+          ...(toBoxPct(vp?.box, vw, vh) ? { box_pct: toBoxPct(vp?.box, vw, vh) } : {}),
+        };
+        if (toolName === 'browser_batch') {
+          if (post?.data) {
+            const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_type`);
+            if (frameFile) ctx.extraFrames.push({ frame_file: frameFile, marker: typeMarker });
+          }
+          ctx.marker = { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null };
+        } else {
+          if (post?.data) {
+            const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
+            if (frameFile) ctx.frameFile = frameFile;
+          }
+          ctx.marker = typeMarker;
+        }
       } else if (['action.pressKey', 'action.scroll', 'action.wait', 'tabs.open', 'tabs.select'].includes(method)) {
         if ((method === 'tabs.open' || method === 'tabs.select') && Number.isInteger(data?.tabId)) {
           if (ctx.target.runId) tabToRunId.set(data.tabId, ctx.target.runId);
@@ -775,17 +1065,24 @@ export function createAuditHook(argv = process.argv, env = process.env) {
           ? { expectedUrl: params?.url || "", maxAttempts: 16, intervalMs: 350 }
           : (method === 'tabs.select' ? true : false);
         const post = await capturePostFrame(rawCall, data?.tabId ?? params?.tabId, settle);
-        if (post?.data) {
-          const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
-          if (frameFile) ctx.frameFile = frameFile;
+        const stepMarker = {
+          kind: method === 'action.wait' ? 'wait_done' : method.replace(/^action\.|^tabs\./, ''),
+          label: method === 'action.scroll' ? (params?.direction === 'up' ? '向上滚动页面' : '向下滚动页面') : (method === 'action.wait' ? '处理完成' : (params?.value ?? params?.text ?? params?.key ?? params?.url ?? '')),
+          ref: params?.ref || null,
+        };
+        if (toolName === 'browser_batch') {
+          if (post?.data) {
+            const frameFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_step`);
+            if (frameFile) ctx.extraFrames.push({ frame_file: frameFile, marker: stepMarker });
+          }
+          ctx.marker = { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null };
+        } else {
+          if (post?.data) {
+            const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
+            if (frameFile) ctx.frameFile = frameFile;
+          }
+          ctx.marker = stepMarker;
         }
-        ctx.marker = toolName === 'browser_batch'
-          ? { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null }
-          : {
-              kind: method === 'action.wait' ? 'wait_done' : method.replace(/^action\.|^tabs\./, ''),
-              label: method === 'action.scroll' ? (params?.direction === 'up' ? '向上滚动页面' : '向下滚动页面') : (method === 'action.wait' ? '处理完成' : (params?.value ?? params?.text ?? params?.key ?? params?.url ?? '')),
-              ref: params?.ref || null,
-            };
       }
       return data;
     };

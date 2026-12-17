@@ -416,9 +416,11 @@ test('non-scroll action.batch produces descriptive batch marker label', async ()
     BROWSER_PILOT_AUDIT_CONTROL: ctrlPath,
   });
   const fakeBridge = {
-    async call(method) {
+    async call(method, params) {
       if (method === 'action.screenshot') return { tabId: 1, data: Buffer.from('FAKEJPEG').toString('base64'), mimeType: 'image/jpeg' };
-      if (method === 'action.batch') return { tabId: 1, completed: ['#2 press_key "Backspace"'] };
+      if (method === 'action.pressKey') return { tabId: 1, key: params.key };
+      if (method === 'action.type') return { tabId: 1 };
+      if (method === 'page.snapshot') return { tabId: 1, text: 'Page: Done' };
       return { ok: true };
     },
   };
@@ -440,6 +442,11 @@ test('non-scroll action.batch produces descriptive batch marker label', async ()
   const entry = JSON.parse(fs.readFileSync(logPath, 'utf8').trim());
   assert.equal(entry.marker.kind, 'batch');
   assert.equal(entry.marker.label, '全选 → 按键 Backspace → 输入「11:00」');
+  assert.equal(entry.frame_file, undefined);
+  assert.equal(entry.extra_frames.length, 3);
+  assert.equal(entry.extra_frames[0].marker.kind, 'pressKey');
+  assert.equal(entry.extra_frames[1].marker.kind, 'pressKey');
+  assert.equal(entry.extra_frames[2].marker.kind, 'type');
 });
 
 test('action.type records type marker with active element coordinates and full multiline text', async () => {
@@ -691,4 +698,63 @@ test('large action.scroll stops early when scrollY stops advancing at bottom', a
   assert.equal(shotCalls, 1);
   const entry = JSON.parse(fs.readFileSync(logPath, 'utf8').trim());
   assert.equal(entry.extra_frames.length, 1);
+});
+
+test('mixed action.batch unrolls scroll, fill, and click into separate frames with box_pct and labels', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-unroll-'));
+  const ctrlPath = path.join(dir, 'audit-control.json');
+  const logPath = path.join(dir, 'browser_actions.jsonl');
+  fs.writeFileSync(
+    ctrlPath,
+    JSON.stringify({ enabled: true, run_id: 'run-unroll-1', log_path: logPath, capture_frames: true }),
+    'utf8'
+  );
+  const hook = createAuditHook(['node', 'mcp-server.mjs'], { BROWSER_PILOT_AUDIT_CONTROL: ctrlPath });
+  const fakeBridge = {
+    async call(method, params) {
+      if (method === 'action.scroll') return { tabId: 1, scrollX: 0, scrollY: 500 };
+      if (method === 'action.fill') return { tabId: 1, ref: params.ref };
+      if (method === 'action.hover') return { tabId: 1, ref: params.ref, x: 400, y: 300 };
+      if (method === 'action.click') return { tabId: 1, ref: params.ref, x: 400, y: 300, label: '平台更新' };
+      if (method === 'action.eval') {
+        const expr = String(params?.expression || '');
+        if (expr.includes('elementFromPoint')) {
+          return { value: { w: 1680, h: 868, lbl: '平台更新', box: { x: 350, y: 280, w: 100, h: 40 } } };
+        }
+        return { value: { vw: 1680, vh: 868, rect: { x: 600, y: 400 }, box: { x: 450, y: 360, w: 300, h: 80 } } };
+      }
+      if (method === 'action.screenshot') {
+        return { tabId: 1, data: Buffer.from('FAKEJPEG').toString('base64'), mimeType: 'image/jpeg' };
+      }
+      if (method === 'page.snapshot') return { tabId: 1, text: 'Page: Updated' };
+      return {};
+    },
+  };
+  const bridged = hook.wrapBridge(fakeBridge);
+  const wrappedBatch = hook.wrap('browser_batch', async (args) => {
+    const res = await bridged.call('action.batch', args, 90000);
+    return { content: [{ type: 'text', text: `Batch completed (${res.completed.length} steps)` }] };
+  });
+
+  await wrappedBatch({
+    tabId: 1,
+    steps: [
+      { action: 'scroll', ref: '@e23' },
+      { action: 'fill', ref: '@e23', value: '测试说明' },
+      { action: 'click', ref: '@e60' },
+    ],
+    returnSnapshot: true,
+  });
+
+  const entry = JSON.parse(fs.readFileSync(logPath, 'utf8').trim());
+  assert.equal(entry.frame_file, undefined);
+  assert.equal(entry.extra_frames.length, 4);
+  assert.equal(entry.extra_frames[0].marker.kind, 'scroll');
+  assert.equal(entry.extra_frames[1].marker.kind, 'fill');
+  assert.equal(entry.extra_frames[1].marker.label, '测试说明');
+  assert.deepEqual(entry.extra_frames[1].marker.box_pct, { x: 26.79, y: 41.47, w: 17.86, h: 9.22 });
+  assert.equal(entry.extra_frames[2].marker.kind, 'click');
+  assert.equal(entry.extra_frames[2].marker.label, '平台更新');
+  assert.deepEqual(entry.extra_frames[2].marker.box_pct, { x: 20.83, y: 32.26, w: 5.95, h: 4.61 });
+  assert.equal(entry.extra_frames[3].marker.kind, 'after');
 });
