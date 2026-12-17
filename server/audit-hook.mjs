@@ -107,6 +107,7 @@ export function createAuditHook(argv = process.argv, env = process.env) {
   const als = new AsyncLocalStorage();
   const frameSeqByLogPath = new Map();
   const tabToRunId = new Map();
+  const tabUrlById = new Map();
 
   function extractHost(url) {
     try {
@@ -168,7 +169,8 @@ export function createAuditHook(argv = process.argv, env = process.env) {
           if (hit) return toTarget(hit);
         }
 
-        const urlHost = extractHost(args?.url || extraUrl || '');
+        const cachedUrl = Number.isInteger(args?.tabId) ? (tabUrlById.get(args.tabId) || '') : '';
+        const urlHost = extractHost(args?.url || extraUrl || cachedUrl);
         if (urlHost) {
           const hit = active.find((s) => matchesHost(urlHost, s.url_hosts));
           if (hit) return toTarget(hit);
@@ -244,6 +246,37 @@ export function createAuditHook(argv = process.argv, env = process.env) {
       const ev = await rawCall("action.eval", { tabId, expression: expr }, 8000);
       const val = ev?.value ?? ev?.result?.value ?? ev;
       if (val && typeof val.vw === "number" && typeof val.vh === "number") return val;
+    } catch {}
+    return null;
+  }
+
+  async function getActiveElementRectAndBox(rawCall, tabId) {
+    try {
+      const expr = `(() => {
+        const vw = window.innerWidth, vh = window.innerHeight;
+        let ox = 0, oy = 0, el = document.activeElement;
+        while (el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) {
+          try {
+            const fr = el.getBoundingClientRect();
+            const nx = el.contentDocument && el.contentDocument.activeElement;
+            if (!nx) break;
+            ox += fr.left;
+            oy += fr.top;
+            el = nx;
+          } catch { break; }
+        }
+        if (!el || el === document.body || el === document.documentElement) return { vw, vh, rect: null, box: null };
+        const r = el.getBoundingClientRect();
+        return {
+          vw,
+          vh,
+          rect: r.width > 0 && r.height > 0 ? { x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2 } : null,
+          box: r.width > 0 && r.height > 0 ? { x: Math.round(ox + r.left), y: Math.round(oy + r.top), w: Math.round(r.width), h: Math.round(r.height) } : null,
+        };
+      })()`;
+      const ev = await rawCall('action.eval', { tabId, expression: expr }, 5000);
+      const val = ev?.value ?? ev?.result?.value ?? ev;
+      if (val && typeof val.vw === 'number' && typeof val.vh === 'number') return val;
     } catch {}
     return null;
   }
@@ -339,15 +372,13 @@ export function createAuditHook(argv = process.argv, env = process.env) {
       if (document.readyState !== "complete") return false;
       const vis = (el) => el && (el.offsetParent !== null || el.getClientRects().length > 0);
       const busy = [...document.querySelectorAll(".mdu-spin-spinning, .ant-spin-spinning, .el-loading-mask, .el-loading-spinner, [aria-busy=true]")].some(vis);
-      const emptyVis = [...document.querySelectorAll(".mdu-empty, .ant-empty, .el-table__empty-block")].some(vis);
-      const hasRows = !!document.querySelector("tbody tr");
       const bodyText = (document.body?.innerText || "").trim();
       const isLoadingText = /(登录页加载中|加载中\.{0,3}|加载中…|请耐心等待|正在加载|正在跳转|跳转中|Loading\.{0,3})/i.test(bodyText);
       const expected = ${JSON.stringify(String(expectedUrl || ""))};
       const expectLogin = /login|sso|oauth|passport/i.test(expected);
       const curHref = String(location.href || "");
       const isSsoBounce = !expectLogin && /login_page|callbackLocation|redirect_uri|sso|oauth/i.test(curHref) && (isLoadingText || !document.querySelector("input[type=password]"));
-      return !busy && !isSsoBounce && !(isLoadingText && bodyText.length < 400) && (!emptyVis || hasRows) && bodyText.length > 40;
+      return !busy && !isSsoBounce && !(isLoadingText && bodyText.length < 400) && bodyText.length > 40;
     })()`;
     for (let i = 0; i < maxAttempts; i += 1) {
       await new Promise((r) => setTimeout(r, intervalMs));
@@ -388,13 +419,31 @@ export function createAuditHook(argv = process.argv, env = process.env) {
     const rawCall = bridgeClient.call.bind(bridgeClient);
     const wrapped = Object.create(bridgeClient);
     wrapped.call = async (method, params = {}, timeoutMs) => {
+      if (method === 'tabs.list') {
+        const data = await rawCall(method, params, timeoutMs);
+        for (const t of (Array.isArray(data?.tabs) ? data.tabs : [])) {
+          if (Number.isInteger(t?.tabId) && t?.url) {
+            tabUrlById.set(t.tabId, t.url);
+          }
+        }
+        return data;
+      }
+
       const ctx = als.getStore();
       if (!ctx || !ctx.target || !ctx.target.captureFrames) {
-        return await rawCall(method, params, timeoutMs);
+        const data = await rawCall(method, params, timeoutMs);
+        if ((method === 'tabs.open' || method === 'tabs.select') && Number.isInteger(data?.tabId) && data?.url) {
+          tabUrlById.set(data.tabId, data.url);
+        }
+        return data;
       }
 
       const logPath = ctx.target.logPath;
       const toolName = ctx.toolName;
+
+      if (method === 'action.click' && (toolName === 'browser_fill' || toolName === 'browser_type' || toolName === 'browser_batch')) {
+        return await rawCall(method, params, timeoutMs);
+      }
 
       if (method === 'action.click' || method === 'action.hover') {
         let hoverData = null;
@@ -411,8 +460,11 @@ export function createAuditHook(argv = process.argv, env = process.env) {
           const frameFile = saveFrameBytes(logPath, pre.shot.data, 'jpg', toolName);
           if (frameFile) ctx.frameFile = frameFile;
         }
-        if (method === 'action.click') {
-          const post = await capturePostFrame(rawCall, data?.tabId ?? params?.tabId, true);
+        if (method === 'action.click' && toolName === 'browser_click') {
+          const settleOpts = ctx.toolArgs?.returnSnapshot === true
+            ? { maxAttempts: 1, intervalMs: 120 }
+            : { maxAttempts: 4, intervalMs: 250 };
+          const post = await capturePostFrame(rawCall, data?.tabId ?? params?.tabId, settleOpts);
           if (post?.data) {
             const postFile = saveFrameBytes(logPath, post.data, 'jpg', `${toolName}_after`);
             if (postFile) ctx.postFrameFile = postFile;
@@ -622,18 +674,20 @@ export function createAuditHook(argv = process.argv, env = process.env) {
         const frameFile = saveFrameBytes(logPath, data.data, ext, toolName);
         if (frameFile) ctx.frameFile = frameFile;
       } else if (method === 'action.fill') {
+        const targetTab = data?.tabId ?? params?.tabId;
+        let vp = await getActiveElementRectAndBox(rawCall, targetTab);
         let hoverPoint = null;
-        if (params?.ref) {
+        if (!vp?.rect && params?.ref) {
           try { hoverPoint = await rawCall('action.hover', { tabId: params.tabId, ref: params.ref }, 8000); } catch {}
+          if (!vp) vp = await getViewportAndRect(rawCall, targetTab);
         }
-        const vp = await getViewportAndRect(rawCall, data?.tabId ?? params?.tabId);
-        const post = await capturePostFrame(rawCall, data?.tabId ?? params?.tabId);
+        const post = await capturePostFrame(rawCall, targetTab);
         if (post?.data) {
           const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
           if (frameFile) ctx.frameFile = frameFile;
         }
-        const x = typeof hoverPoint?.x === 'number' ? hoverPoint.x : null;
-        const y = typeof hoverPoint?.y === 'number' ? hoverPoint.y : null;
+        const x = typeof vp?.rect?.x === 'number' ? vp.rect.x : (typeof hoverPoint?.x === 'number' ? hoverPoint.x : null);
+        const y = typeof vp?.rect?.y === 'number' ? vp.rect.y : (typeof hoverPoint?.y === 'number' ? hoverPoint.y : null);
         const vw = vp?.vw || null;
         const vh = vp?.vh || null;
         const rawVal = String(params?.value ?? '').replace(/\r\n/g, '\n').trim();
@@ -650,30 +704,9 @@ export function createAuditHook(argv = process.argv, env = process.env) {
           ...(toBoxPct(vp?.box, vw, vh) ? { box_pct: toBoxPct(vp?.box, vw, vh) } : {}),
         };
       } else if (method === 'action.type') {
-        let vp = null;
-        try {
-          const expr = `(() => {
-            const vw = window.innerWidth, vh = window.innerHeight;
-            let ox = 0, oy = 0, el = document.activeElement;
-            while (el && el.tagName === "IFRAME") {
-              try {
-                const fr = el.getBoundingClientRect();
-                const nx = el.contentDocument && el.contentDocument.activeElement;
-                if (!nx) break;
-                ox += fr.left;
-                oy += fr.top;
-                el = nx;
-              } catch { break; }
-            }
-            if (!el || el === document.body || el === document.documentElement) return { vw, vh, rect: null };
-            const r = el.getBoundingClientRect();
-            return { vw, vh, rect: r.width > 0 && r.height > 0 ? { x: ox + r.left + r.width / 2, y: oy + r.top + r.height / 2 } : null, box: r.width > 0 && r.height > 0 ? { x: Math.round(ox + r.left), y: Math.round(oy + r.top), w: Math.round(r.width), h: Math.round(r.height) } : null };
-          })()`;
-          const ev = await rawCall('action.eval', { tabId: data?.tabId ?? params?.tabId, expression: expr }, 5000);
-          const val = ev?.value ?? ev?.result?.value ?? ev;
-          if (val && typeof val.vw === 'number' && typeof val.vh === 'number') vp = val;
-        } catch {}
-        const post = await capturePostFrame(rawCall, data?.tabId ?? params?.tabId);
+        const targetTab = data?.tabId ?? params?.tabId;
+        const vp = await getActiveElementRectAndBox(rawCall, targetTab);
+        const post = await capturePostFrame(rawCall, targetTab);
         if (post?.data) {
           const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
           if (frameFile) ctx.frameFile = frameFile;
@@ -683,35 +716,40 @@ export function createAuditHook(argv = process.argv, env = process.env) {
         const vw = vp?.vw || null;
         const vh = vp?.vh || null;
         const rawText = String(params?.text ?? '').replace(/\r\n/g, '\n').trim();
-        ctx.marker = {
-          kind: 'type',
-          x: rx !== null ? Math.round(rx) : null,
-          y: ry !== null ? Math.round(ry) : null,
-          viewport_w: vw,
-          viewport_h: vh,
-          x_pct: rx !== null && vw ? Number(((rx / vw) * 100).toFixed(2)) : null,
-          y_pct: ry !== null && vh ? Number(((ry / vh) * 100).toFixed(2)) : null,
-          label: rawText.length > 1500 ? `${rawText.slice(0, 1500)}...` : rawText,
-          ref: params?.ref || null,
-          ...(toBoxPct(vp?.box, vw, vh) ? { box_pct: toBoxPct(vp?.box, vw, vh) } : {}),
-        };
+        ctx.marker = toolName === 'browser_batch'
+          ? { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null }
+          : {
+              kind: 'type',
+              x: rx !== null ? Math.round(rx) : null,
+              y: ry !== null ? Math.round(ry) : null,
+              viewport_w: vw,
+              viewport_h: vh,
+              x_pct: rx !== null && vw ? Number(((rx / vw) * 100).toFixed(2)) : null,
+              y_pct: ry !== null && vh ? Number(((ry / vh) * 100).toFixed(2)) : null,
+              label: rawText.length > 1500 ? `${rawText.slice(0, 1500)}...` : rawText,
+              ref: params?.ref || null,
+              ...(toBoxPct(vp?.box, vw, vh) ? { box_pct: toBoxPct(vp?.box, vw, vh) } : {}),
+            };
       } else if (['action.pressKey', 'action.scroll', 'action.wait', 'tabs.open', 'tabs.select'].includes(method)) {
-        if ((method === 'tabs.open' || method === 'tabs.select') && Number.isInteger(data?.tabId) && ctx.target.runId) {
-          tabToRunId.set(data.tabId, ctx.target.runId);
+        if ((method === 'tabs.open' || method === 'tabs.select') && Number.isInteger(data?.tabId)) {
+          if (ctx.target.runId) tabToRunId.set(data.tabId, ctx.target.runId);
+          if (data?.url) tabUrlById.set(data.tabId, data.url);
         }
         const settle = method === 'tabs.open'
-          ? { expectedUrl: params?.url || "", maxAttempts: 16, intervalMs: 500 }
+          ? { expectedUrl: params?.url || "", maxAttempts: 16, intervalMs: 350 }
           : (method === 'tabs.select' ? true : false);
         const post = await capturePostFrame(rawCall, data?.tabId ?? params?.tabId, settle);
         if (post?.data) {
           const frameFile = saveFrameBytes(logPath, post.data, 'jpg', toolName);
           if (frameFile) ctx.frameFile = frameFile;
         }
-        ctx.marker = {
-          kind: method === 'action.wait' ? 'wait_done' : method.replace(/^action\.|^tabs\./, ''),
-          label: method === 'action.scroll' ? (params?.direction === 'up' ? '向上滚动页面' : '向下滚动页面') : (method === 'action.wait' ? '处理完成' : (params?.value ?? params?.text ?? params?.key ?? params?.url ?? '')),
-          ref: params?.ref || null,
-        };
+        ctx.marker = toolName === 'browser_batch'
+          ? { kind: 'batch', label: summarizeBatchSteps(ctx.toolArgs?.steps), ref: null }
+          : {
+              kind: method === 'action.wait' ? 'wait_done' : method.replace(/^action\.|^tabs\./, ''),
+              label: method === 'action.scroll' ? (params?.direction === 'up' ? '向上滚动页面' : '向下滚动页面') : (method === 'action.wait' ? '处理完成' : (params?.value ?? params?.text ?? params?.key ?? params?.url ?? '')),
+              ref: params?.ref || null,
+            };
       }
       return data;
     };
@@ -753,6 +791,7 @@ export function createAuditHook(argv = process.argv, env = process.env) {
           appendEntry(target.logPath, entry);
           if (toolName === 'browser_close_tab' && Number.isInteger(args?.tabId)) {
             tabToRunId.delete(args.tabId);
+            tabUrlById.delete(args.tabId);
           }
         }
       });

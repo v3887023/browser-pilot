@@ -200,7 +200,16 @@ export function buildResolveIframeRefExpr(ref) {
         oy += fr.top;
       }
       const r = el.getBoundingClientRect();
-      return { left: ox + r.left, top: oy + r.top, width: r.width, height: r.height };
+      const left = ox + r.left;
+      const top = oy + r.top;
+      return {
+        left,
+        top,
+        right: left + r.width,
+        bottom: top + r.height,
+        width: r.width,
+        height: r.height,
+      };
     };
     let rect = calcRect();
     if (!rect) return { ok: false, error: 'Parent iframe for ${norm} is no longer attached.' };

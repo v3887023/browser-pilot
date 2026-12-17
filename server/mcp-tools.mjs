@@ -37,6 +37,7 @@ async function resolveTargetTabId(bridgeClient, tabId) {
 }
 
 async function performSelectAll(bridgeClient, targetTabId) {
+  const selectAllMod = process.platform === 'darwin' ? 4 : 2;
   try {
     await bridgeClient.call('debugger.cdp', {
       tabId: targetTabId,
@@ -46,7 +47,7 @@ async function performSelectAll(bridgeClient, targetTabId) {
         key: 'a',
         code: 'KeyA',
         windowsVirtualKeyCode: 65,
-        modifiers: 4,
+        modifiers: selectAllMod,
         commands: ['selectAll'],
       },
     }, 5000);
@@ -58,16 +59,42 @@ async function performSelectAll(bridgeClient, targetTabId) {
         key: 'a',
         code: 'KeyA',
         windowsVirtualKeyCode: 65,
-        modifiers: 4,
+        modifiers: selectAllMod,
       },
     }, 5000);
   } catch {}
   try {
     await bridgeClient.call('action.eval', {
       tabId: targetTabId,
-      expression: '(() => { /* __bpSelectAll */ let el = document.activeElement; while (el && el.tagName === "IFRAME") { try { const nx = el.contentDocument && el.contentDocument.activeElement; if (!nx) break; el = nx; } catch { break; } } if (el && typeof el.select === "function") el.select(); else if (el && typeof el.setSelectionRange === "function" && typeof el.value === "string") el.setSelectionRange(0, el.value.length); return true; })()',
+      expression: '(() => { /* __bpSelectAll */ let el = document.activeElement; while (el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) { try { const nx = el.contentDocument && el.contentDocument.activeElement; if (!nx) break; el = nx; } catch { break; } } if (!el) return false; if (typeof el.select === "function") el.select(); else if (typeof el.setSelectionRange === "function" && typeof el.value === "string") el.setSelectionRange(0, el.value.length); else if (el.isContentEditable) { const d = el.ownerDocument || document; const s = (d.defaultView || window).getSelection?.(); if (s) { const r = d.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); } } return true; })()',
     }, 3000);
   } catch {}
+}
+
+async function appendIframeSnapshotToText(bridgeClient, tabId, text, args = {}) {
+  if (!text || !Number.isInteger(tabId)) return text;
+  try {
+    const ev = await bridgeClient.call('action.eval', {
+      tabId,
+      expression: buildIframeSnapshotExpr({
+        filter: args.snapshotFilter ?? args.filter,
+        interactiveOnly: args.interactiveOnly,
+        maxElements: args.maxElements,
+      }),
+    }, 8000);
+    const iframeData = ev?.value ?? ev?.result?.value ?? ev;
+    return text + formatIframeSnapshotSection(iframeData);
+  } catch {
+    return text;
+  }
+}
+
+async function appendSnapshotWithIframes(bridgeClient, summary, data, args = {}) {
+  if (typeof data?.snapshotText === 'string' && data.snapshotText.length > 0) {
+    const fullSnap = await appendIframeSnapshotToText(bridgeClient, data.tabId, data.snapshotText, args);
+    return `${summary}\n\n[tabId=${data.tabId}]\n${fullSnap}`;
+  }
+  return summary;
 }
 
 async function resolveIframeTarget(bridgeClient, tabId, ref) {
@@ -197,9 +224,11 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
     wrap(async (args) => {
       const data = await bridgeClient.call('tabs.open', args, 30000);
       return textResult(
-        appendSnapshot(
+        await appendSnapshotWithIframes(
+          bridgeClient,
           `Opened tabId=${data.tabId} (attached=${Boolean(data.attached)}): "${data.title || 'Loading'}" ${data.url}`,
-          data
+          data,
+          args
         )
       );
     })
@@ -217,9 +246,11 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
     wrap(async (args) => {
       const data = await bridgeClient.call('tabs.select', args, 30000);
       return textResult(
-        appendSnapshot(
+        await appendSnapshotWithIframes(
+          bridgeClient,
           `Selected tabId=${data.tabId} (attached=${Boolean(data.attached)}): "${data.title || ''}" ${data.url || ''}`,
-          data
+          data,
+          args
         )
       );
     })
@@ -336,16 +367,7 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
         baseText = `[tabId=${data?.tabId ?? ''}]\n${formatted.text}`;
       }
       const targetTabId = data?.tabId ?? args.tabId;
-      if (Number.isInteger(targetTabId)) {
-        try {
-          const ev = await bridgeClient.call('action.eval', {
-            tabId: targetTabId,
-            expression: buildIframeSnapshotExpr(args),
-          }, 8000);
-          const iframeData = ev?.value ?? ev?.result?.value ?? ev;
-          baseText += formatIframeSnapshotSection(iframeData);
-        } catch {}
-      }
+      baseText = await appendIframeSnapshotToText(bridgeClient, targetTabId, baseText, args);
       return textResult(baseText);
     })
   );
@@ -375,9 +397,11 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
       }
       const data = await bridgeClient.call('action.click', callArgs, 30000);
       return textResult(
-        appendSnapshot(
+        await appendSnapshotWithIframes(
+          bridgeClient,
           `Clicked ${usedRef || data.ref || `(${Math.round(data.x)}, ${Math.round(data.y)})`}${data.label ? ` "${data.label}"` : ''} on tabId=${data.tabId}`,
-          data
+          data,
+          args
         )
       );
     })
@@ -428,29 +452,43 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
         if (args.clear !== false) {
           await performSelectAll(bridgeClient, resolved.tabId);
         }
-        const data = await bridgeClient.call('action.type', {
-          tabId: resolved.tabId,
-          text: args.value,
-          clear: false,
-          submit: Boolean(args.submit),
-          returnSnapshot: args.returnSnapshot,
-          waitMs: args.waitMs,
-          snapshotFilter: args.snapshotFilter,
-          maxElements: args.maxElements,
-          diff: args.diff,
-        }, 60000);
+        const data = args.clear !== false && args.value.length === 0
+          ? await bridgeClient.call('action.pressKey', {
+              tabId: resolved.tabId,
+              key: 'Backspace',
+              returnSnapshot: args.returnSnapshot,
+              waitMs: args.waitMs,
+              snapshotFilter: args.snapshotFilter,
+              maxElements: args.maxElements,
+              diff: args.diff,
+            }, 30000)
+          : await bridgeClient.call('action.type', {
+              tabId: resolved.tabId,
+              text: args.value,
+              clear: false,
+              submit: Boolean(args.submit),
+              returnSnapshot: args.returnSnapshot,
+              waitMs: args.waitMs,
+              snapshotFilter: args.snapshotFilter,
+              maxElements: args.maxElements,
+              diff: args.diff,
+            }, 60000);
         return textResult(
-          appendSnapshot(
+          await appendSnapshotWithIframes(
+            bridgeClient,
             `Filled ${args.ref} (${args.value.length} chars${args.submit ? ', submitted' : ''}) on tabId=${data.tabId}`,
-            data
+            data,
+            args
           )
         );
       }
       const data = await bridgeClient.call('action.fill', args, 30000);
       return textResult(
-        appendSnapshot(
+        await appendSnapshotWithIframes(
+          bridgeClient,
           `Filled ${data.ref} (${args.value.length} chars${args.submit ? ', submitted' : ''}) on tabId=${data.tabId}`,
-          data
+          data,
+          args
         )
       );
     })
@@ -482,17 +520,21 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
           clear: false,
         }, 60000);
         return textResult(
-          appendSnapshot(
+          await appendSnapshotWithIframes(
+            bridgeClient,
             `Typed ${args.text.length} chars into ${args.ref}${args.submit ? ' + Enter' : ''} on tabId=${data.tabId}`,
-            data
+            data,
+            args
           )
         );
       }
       const data = await bridgeClient.call('action.type', args, 60000);
       return textResult(
-        appendSnapshot(
+        await appendSnapshotWithIframes(
+          bridgeClient,
           `Typed ${args.text.length} chars${data.ref ? ` into ${data.ref}` : ''}${args.submit ? ' + Enter' : ''} on tabId=${data.tabId}`,
-          data
+          data,
+          args
         )
       );
     })
@@ -513,13 +555,33 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
         const targetTabId = await resolveTargetTabId(bridgeClient, args.tabId);
         if (Number.isInteger(targetTabId)) {
           await performSelectAll(bridgeClient, targetTabId);
-          return textResult(`Pressed "${rawKey}" on tabId=${targetTabId}`);
+          let snapData = { tabId: targetTabId };
+          if (args.returnSnapshot) {
+            if (args.waitMs > 0) {
+              await new Promise((r) => setTimeout(r, Math.min(10000, args.waitMs)));
+            }
+            try {
+              const snap = await bridgeClient.call('page.snapshot', {
+                tabId: targetTabId,
+                diff: Boolean(args.diff),
+                filter: args.snapshotFilter,
+                maxElements: args.maxElements,
+              }, 20000);
+              const snapText = typeof snap?.text === 'string'
+                ? snap.text
+                : (Array.isArray(snap?.axNodes) ? buildSnapshot(snap.axNodes, snap.meta || {}, { filter: args.snapshotFilter, maxElements: args.maxElements }).text : null);
+              if (snapText) snapData = { tabId: targetTabId, snapshotText: snapText };
+            } catch {}
+          }
+          return textResult(
+            await appendSnapshotWithIframes(bridgeClient, `Pressed "${rawKey}" on tabId=${targetTabId}`, snapData, args)
+          );
         }
       }
       const timeout = Math.max(20000, (args.waitMs || 0) + 15000);
       const data = await bridgeClient.call('action.pressKey', args, timeout);
       return textResult(
-        appendSnapshot(`Pressed "${data.key}" on tabId=${data.tabId}`, data)
+        await appendSnapshotWithIframes(bridgeClient, `Pressed "${data.key}" on tabId=${data.tabId}`, data, args)
       );
     })
   );
@@ -755,7 +817,7 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
           : `Batch completed (${(data.completed || []).length} steps) on tabId=${data.tabId}: ${completedStr}`;
         return {
           isError: Boolean(data.failedError),
-          content: [{ type: 'text', text: appendSnapshot(header, data) }],
+          content: [{ type: 'text', text: await appendSnapshotWithIframes(bridgeClient, header, data, args) }],
         };
       }
 
@@ -768,7 +830,7 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
           : `Batch completed (${(data.completed || []).length} steps) on tabId=${data.tabId}: ${completedStr}`;
         return {
           isError: Boolean(data.failedError),
-          content: [{ type: 'text', text: appendSnapshot(header, data) }],
+          content: [{ type: 'text', text: await appendSnapshotWithIframes(bridgeClient, header, data, args) }],
         };
       }
 
@@ -786,6 +848,20 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
           continue;
         }
         if (isIframeRef(cur?.ref)) {
+          if (cur.action === 'scroll') {
+            const ev = await bridgeClient.call('action.eval', {
+              tabId: targetTabId,
+              expression: buildScrollIframeRefExpr(cur.ref),
+            }, 8000);
+            const res = ev?.value ?? ev?.result?.value ?? ev;
+            if (!res || !res.ok) {
+              failedError = res?.error || `Failed to scroll iframe ref "${cur.ref}".`;
+              break;
+            }
+            completed.push(`#${idx + 1} scroll ${cur.ref}`);
+            idx += 1;
+            continue;
+          }
           const resolved = await resolveIframeTarget(bridgeClient, targetTabId, cur.ref);
           if (cur.action === 'hover') {
             await bridgeClient.call('action.hover', { tabId: targetTabId, x: resolved.x, y: resolved.y }, 15000);
@@ -798,7 +874,12 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
             if ((cur.action === 'fill' && cur.clear !== false) || (cur.action === 'type' && cur.clear)) {
               await performSelectAll(bridgeClient, targetTabId);
             }
-            await bridgeClient.call('action.type', { tabId: targetTabId, text: String(cur.value ?? cur.text ?? ''), delayMs: cur.delayMs || 0, clear: false, submit: Boolean(cur.submit), returnSnapshot: false }, 30000);
+            const txt = String(cur.value ?? cur.text ?? '');
+            if (cur.action === 'fill' && cur.clear !== false && txt.length === 0) {
+              await bridgeClient.call('action.pressKey', { tabId: targetTabId, key: 'Backspace', returnSnapshot: false }, 15000);
+            } else {
+              await bridgeClient.call('action.type', { tabId: targetTabId, text: txt, delayMs: cur.delayMs || 0, clear: false, submit: Boolean(cur.submit), returnSnapshot: false }, 30000);
+            }
             completed.push(`#${idx + 1} ${cur.action} ${cur.ref}`);
           } else {
             completed.push(`#${idx + 1} ${cur.action} ${cur.ref}`);
@@ -832,14 +913,20 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
       }
 
       if (!failedError && args.returnSnapshot !== false && isSpecialStep(steps[steps.length - 1])) {
+        if (args.waitMs > 0) {
+          await new Promise((r) => setTimeout(r, Math.min(10000, args.waitMs)));
+        }
         try {
-          const snap = await bridgeClient.call('snapshot', {
+          const snap = await bridgeClient.call('page.snapshot', {
             tabId: targetTabId,
             diff: Boolean(args.diff),
             filter: args.snapshotFilter,
             maxElements: args.maxElements,
           }, 20000);
-          if (snap?.snapshotText) lastData = { ...lastData, snapshotText: snap.snapshotText };
+          const snapText = typeof snap?.text === 'string'
+            ? snap.text
+            : (Array.isArray(snap?.axNodes) ? buildSnapshot(snap.axNodes, snap.meta || {}, { filter: args.snapshotFilter, maxElements: args.maxElements }).text : null);
+          if (snapText) lastData = { ...lastData, snapshotText: snapText };
         } catch {}
       }
 
@@ -849,7 +936,7 @@ export function registerBrowserPilotTools(server, bridgeClient, { auditHook = nu
         : `Batch completed (${completed.length} steps) on tabId=${targetTabId}: ${completedStr}`;
       return {
         isError: Boolean(failedError),
-        content: [{ type: 'text', text: appendSnapshot(header, lastData) }],
+        content: [{ type: 'text', text: await appendSnapshotWithIframes(bridgeClient, header, lastData, args) }],
       };
     })
   );

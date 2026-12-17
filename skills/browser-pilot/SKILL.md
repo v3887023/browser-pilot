@@ -18,8 +18,10 @@ a smooth visual cursor overlay, and token-efficient `@eN` accessibility snapshot
    - By default, open a fresh tab with `browser_open_tab({ url, returnSnapshot: true })` (new tabs go into the dedicated `Pilot` group).
    - Only use `browser_list_tabs` + `browser_select_tab({ tabId, returnSnapshot: true })` when the user explicitly asks to inspect or operate an already-open tab (which leaves the user's tab in its existing group).
 2. **Do NOT probe all schema files one-by-one** — use the quick reference below directly (read only the specific `.json` schema if needed by your host).
-3. **Always combine action + snapshot**: pass `returnSnapshot: true` on `browser_open_tab`, `browser_select_tab`, `browser_click`, `browser_fill`, `browser_type`, `browser_press_key`, and `browser_batch`. Never spend a separate turn calling `browser_snapshot` right after an action.
-4. **Batch multi-step UI flows with `browser_batch`**:
+3. **Always combine action + snapshot**: pass `returnSnapshot: true` on `browser_open_tab`, `browser_select_tab`, `browser_click`, `browser_fill`, `browser_type`, `browser_press_key`, and `browser_batch`. Never spend a separate turn calling `browser_snapshot` right after an action. Both `browser_snapshot` and `returnSnapshot: true` automatically include same-origin iframe elements as `@f1`, `@f2`... (which work directly in `click`, `hover`, `fill`, `type`, `scroll`, and `batch`).
+4. **Use `@eN`/`@fN` refs directly instead of repeated `browser_eval` DOM scans**: only use `browser_eval` for compact read-only extraction (never `.click()` or silent state mutations).
+5. **Cross-platform select-all & overwrite**: `browser_fill` and `browser_type({ clear: true })` select all existing text and overwrite it directly without pressing `Backspace` when replacing with non-empty text (avoiding controlled-input reset bugs on macOS/Windows). `browser_press_key` also handles `Meta+a` / `Control+a` cross-platform.
+6. **Batch multi-step UI flows with `browser_batch`**:
    - Whenever you have 2+ consecutive actions whose target `@eN` refs (or coordinates) are already visible in the current snapshot (e.g., filling start date + end date + opening a dropdown), execute them in **one** `browser_batch` call!
    - Example:
      ```json
@@ -54,7 +56,8 @@ a smooth visual cursor overlay, and token-efficient `@eN` accessibility snapshot
 - `browser_type({ tabId?, ref?, text, delayMs?, clear?, submit?, returnSnapshot?, diff?, waitMs?, maxElements? })`
 - `browser_press_key({ tabId?, key, modifiers?, returnSnapshot?, diff?, waitMs?, maxElements? })`
 - `browser_scroll({ tabId?, direction?, amount?, ref?, x?, y? })` — Scroll page or bring `@eN` into view.
-- `browser_wait({ tabId?, ms?, text?, selector?, goneText?, goneSelector?, timeoutMs? })`
+- `browser_wait({ tabId?, ms?, text?, selector?, goneText?, goneSelector?, timeoutMs? })` — Supports same-origin iframes automatically.
+- `browser_upload_file({ tabId?, selector?, index?, filePath })` — Attach a local file directly to `<input type="file">` (including inside same-origin iframes / shadow DOM) via CDP without opening an OS file dialog.
 - `browser_eval({ tabId?, expression, awaitPromise? })`
 - `browser_screenshot({ tabId?, fullPage?, format?, quality?, includeOverlay? })`
 - `browser_release({ tabId? })` — Clean up overlay and detach `chrome.debugger` (omit `tabId` to release all).

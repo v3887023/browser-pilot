@@ -112,3 +112,34 @@ test('buildScrollIframeRefExpr scrolls connected iframe element into view', () =
   assert.equal(scrolled, true);
   assert.equal(res.scrollY, 420);
 });
+
+test('buildResolveIframeRefExpr scrolls below-the-fold iframe element into view', () => {
+  let scrolled = false;
+  const offscreenBtn = {
+    isConnected: true,
+    innerText: '提交',
+    getAttribute: () => null,
+    scrollIntoView: () => { scrolled = true; },
+    getBoundingClientRect: () => (
+      scrolled
+        ? { left: 100, top: 400, right: 180, bottom: 440, width: 80, height: 40 }
+        : { left: 100, top: 900, right: 180, bottom: 940, width: 80, height: 40 }
+    ),
+  };
+  const iframeEl = {
+    isConnected: true,
+    getBoundingClientRect: () => ({ left: 260, top: 60, right: 1400, bottom: 800, width: 1140, height: 740 }),
+  };
+  const ctx = {
+    document: {},
+    window: {
+      innerWidth: 1680,
+      innerHeight: 868,
+      __bpIframeRefs: [{ el: offscreenBtn, frameChain: [iframeEl] }],
+    },
+  };
+  const resolved = vm.runInNewContext(buildResolveIframeRefExpr('@f1'), ctx);
+  assert.equal(resolved.ok, true);
+  assert.equal(scrolled, true);
+  assert.equal(resolved.y, 480);
+});

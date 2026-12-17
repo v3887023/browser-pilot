@@ -243,6 +243,20 @@ test('MCP stdio server end-to-end tool calls over BridgeHub + Mock Extension WS'
   assert.match(batchRes.content[0].text, /Batch completed \(2 steps\)/);
   assert.match(batchRes.content[0].text, /Page: Filtered/);
 
+  const specialBatchRes = await client.callTool({
+    name: 'browser_batch',
+    arguments: {
+      steps: [
+        { action: 'press_key', key: 'Meta+a' },
+      ],
+      returnSnapshot: true,
+    },
+  });
+  assert.equal(specialBatchRes.isError, false);
+  assert.match(specialBatchRes.content[0].text, /@e2 \[button\] "Search"/);
+  assert.ok(calls.some((c) => c.method === 'page.snapshot'));
+  assert.ok(!calls.some((c) => c.method === 'snapshot'));
+
   const closeRes = await client.callTool({ name: 'browser_close_tab', arguments: { tabId: 43 } });
   assert.match(closeRes.content[0].text, /Closed tabId=43/);
 

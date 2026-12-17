@@ -560,3 +560,97 @@ test('action.click records marker.box_pct from capturePreFrame element bounding 
   const entry = JSON.parse(fs.readFileSync(logPath, 'utf8').trim());
   assert.deepEqual(entry.marker.box_pct, { x: 54.88, y: 79.26, w: 5.71, h: 4.15 });
 });
+
+test('multi-session audit-control routes newly listed tab via browser_list_tabs + browser_select_tab', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-list-route-'));
+  const ctrlPath = path.join(dir, 'audit-control.json');
+  const logAlpha = path.join(dir, 'alpha', 'browser_actions.jsonl');
+  const logBeta = path.join(dir, 'beta', 'browser_actions.jsonl');
+  const future = new Date(Date.now() + 60000).toISOString();
+  fs.writeFileSync(
+    ctrlPath,
+    JSON.stringify({
+      enabled: true,
+      sessions: {
+        'run-alpha': { enabled: true, run_id: 'run-alpha', log_path: logAlpha, url_hosts: ['alpha.example.com'], capture_frames: true, expires_at: future },
+        'run-beta': { enabled: true, run_id: 'run-beta', log_path: logBeta, url_hosts: ['beta.example.com'], capture_frames: true, expires_at: future },
+      },
+    }),
+    'utf8'
+  );
+  const hook = createAuditHook(['node', 'mcp-server.mjs'], { BROWSER_PILOT_AUDIT_CONTROL: ctrlPath });
+  const fakeBridge = {
+    async call(method, params) {
+      if (method === 'tabs.list') {
+        return {
+          tabs: [
+            { tabId: 301, windowId: 1, title: 'Alpha Popup', url: 'https://alpha.example.com/popup', active: true, attached: false, attachable: true },
+          ],
+        };
+      }
+      if (method === 'tabs.select') return { tabId: params.tabId, url: 'https://alpha.example.com/popup', attached: true };
+      if (method === 'action.screenshot') return { tabId: params.tabId, data: Buffer.from('FAKEJPEG').toString('base64'), mimeType: 'image/jpeg' };
+      if (method === 'action.eval') return { value: true };
+      return {};
+    },
+  };
+  const bridged = hook.wrapBridge(fakeBridge);
+  const listTabs = hook.wrap('browser_list_tabs', async () => {
+    await bridged.call('tabs.list', {}, 5000);
+    return { content: [{ type: 'text', text: 'Listed' }] };
+  });
+  const selectTab = hook.wrap('browser_select_tab', async (args) => {
+    await bridged.call('tabs.select', args, 5000);
+    return { content: [{ type: 'text', text: 'Selected' }] };
+  });
+
+  await listTabs({});
+  await selectTab({ tabId: 301 });
+  const alphaEntries = fs.readFileSync(logAlpha, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(alphaEntries.length, 1);
+  assert.equal(alphaEntries[0].tool, 'browser_select_tab');
+  assert.equal(fs.existsSync(logBeta), false);
+});
+
+test('action.fill records marker.box_pct and browser_fill on @fN skips internal click frames', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-fill-box-'));
+  const ctrlPath = path.join(dir, 'audit-control.json');
+  const logPath = path.join(dir, 'browser_actions.jsonl');
+  fs.writeFileSync(
+    ctrlPath,
+    JSON.stringify({ enabled: true, run_id: 'run-fill-1', log_path: logPath, capture_frames: true }),
+    'utf8'
+  );
+  const hook = createAuditHook(['node', 'mcp-server.mjs'], { BROWSER_PILOT_AUDIT_CONTROL: ctrlPath });
+  const fakeBridge = {
+    async call(method) {
+      if (method === 'action.eval') {
+        return { value: { vw: 1680, vh: 868, rect: { x: 500, y: 300 }, box: { x: 400, y: 280, w: 200, h: 40 } } };
+      }
+      if (method === 'action.screenshot') return { tabId: 1, data: Buffer.from('FAKEJPEG').toString('base64'), mimeType: 'image/jpeg' };
+      if (method === 'action.fill') return { tabId: 1, ref: '@e3' };
+      if (method === 'action.click') return { tabId: 1, x: 500, y: 300 };
+      if (method === 'action.type') return { tabId: 1, ref: null };
+      return {};
+    },
+  };
+  const bridged = hook.wrapBridge(fakeBridge);
+  const wrappedFill = hook.wrap('browser_fill', async (args) => {
+    if (args.ref === '@f1') {
+      await bridged.call('action.click', { tabId: args.tabId, x: 500, y: 300 }, 5000);
+      await bridged.call('action.type', { tabId: args.tabId, text: args.value }, 5000);
+    } else {
+      await bridged.call('action.fill', args, 5000);
+    }
+    return { content: [{ type: 'text', text: 'Filled' }] };
+  });
+
+  await wrappedFill({ tabId: 1, ref: '@e3', value: 'hello' });
+  await wrappedFill({ tabId: 1, ref: '@f1', value: 'world' });
+  const entries = fs.readFileSync(logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].marker.kind, 'fill');
+  assert.deepEqual(entries[0].marker.box_pct, { x: 23.81, y: 32.26, w: 11.9, h: 4.61 });
+  assert.equal(entries[1].marker.kind, 'type');
+  assert.equal(entries[1].post_frame_file, undefined);
+});

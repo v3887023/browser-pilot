@@ -255,7 +255,66 @@ export async function hoverAction(params = {}) {
   };
 }
 
-async function focusAndMaybeClear(tabId, target, clear) {
+async function selectAllFocused(tabId) {
+  try {
+    await sendCdp(tabId, 'Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'a',
+      code: 'KeyA',
+      windowsVirtualKeyCode: 65,
+      commands: ['selectAll'],
+    });
+    await sendCdp(tabId, 'Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'a',
+      code: 'KeyA',
+      windowsVirtualKeyCode: 65,
+    });
+  } catch {
+    // Fallback to DOM selection below
+  }
+  try {
+    await sendCdp(tabId, 'Runtime.evaluate', {
+      expression: `(() => {
+        let el = document.activeElement;
+        while (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
+          try {
+            const nx = el.contentDocument && el.contentDocument.activeElement;
+            if (!nx) break;
+            el = nx;
+          } catch { break; }
+        }
+        if (!el) return false;
+        if (typeof el.select === 'function') {
+          el.select();
+          return true;
+        }
+        if (typeof el.setSelectionRange === 'function' && typeof el.value === 'string') {
+          el.setSelectionRange(0, el.value.length);
+          return true;
+        }
+        if (el.isContentEditable) {
+          const doc = el.ownerDocument || document;
+          const win = doc.defaultView || window;
+          const sel = win.getSelection && win.getSelection();
+          if (sel) {
+            const range = doc.createRange();
+            range.selectNodeContents(el);
+            sel.removeAllRanges();
+            sel.addRange(range);
+            return true;
+          }
+        }
+        return false;
+      })()`,
+      returnByValue: true,
+    });
+  } catch {
+    // Ignore if element doesn't support selection APIs
+  }
+}
+
+async function focusAndMaybeClear(tabId, target, clear, hasReplacementText = false) {
   await sendCdp(tabId, 'Input.dispatchMouseEvent', {
     type: 'mouseMoved',
     x: target.x,
@@ -283,8 +342,10 @@ async function focusAndMaybeClear(tabId, target, clear) {
     }
   }
   if (clear) {
-    await dispatchKeyCombo(tabId, 'Control+a');
-    await dispatchKeyCombo(tabId, 'Backspace');
+    await selectAllFocused(tabId);
+    if (!hasReplacementText) {
+      await dispatchKeyCombo(tabId, 'Backspace');
+    }
   }
 }
 
@@ -344,7 +405,7 @@ export async function fillAction(params = {}) {
   });
 
   try {
-    await focusAndMaybeClear(tabId, target, clear);
+    await focusAndMaybeClear(tabId, target, clear, value.length > 0);
     if (value.length > 0) {
       await sendCdp(tabId, 'Input.insertText', { text: value });
     }
@@ -384,14 +445,16 @@ export async function typeAction(params = {}) {
       rect: target.rect,
     });
     try {
-      await focusAndMaybeClear(tabId, target, Boolean(params.clear));
+      await focusAndMaybeClear(tabId, target, Boolean(params.clear), text.length > 0);
     } catch (err) {
       await sendOverlayMessage(tabId, { action: 'clearHighlight' });
       throw err;
     }
   } else if (params.clear) {
-    await dispatchKeyCombo(tabId, 'Control+a');
-    await dispatchKeyCombo(tabId, 'Backspace');
+    await selectAllFocused(tabId);
+    if (text.length === 0) {
+      await dispatchKeyCombo(tabId, 'Backspace');
+    }
   }
 
   try {
