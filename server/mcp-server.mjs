@@ -4,6 +4,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { HUB_VERSION, loadConfig } from './config.mjs';
 import { BridgeClient } from './bridge-client.mjs';
 import { registerBrowserPilotTools } from './mcp-tools.mjs';
+import { createAuditHook } from './audit-hook.mjs';
 
 const SERVER_INSTRUCTIONS = [
   'Browser Pilot controls the user\'s live Edge/Chrome browser with automatic tab attachment and a visual cursor.',
@@ -19,6 +20,7 @@ const SERVER_INSTRUCTIONS = [
 async function main() {
   const config = loadConfig();
   const bridgeClient = new BridgeClient(config);
+  const auditHook = createAuditHook(process.argv, process.env);
 
   const server = new McpServer(
     {
@@ -30,12 +32,12 @@ async function main() {
     }
   );
 
-  registerBrowserPilotTools(server, bridgeClient);
+  registerBrowserPilotTools(server, auditHook.wrapBridge(bridgeClient), { auditHook });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
   process.stderr.write(
-    `[browser-pilot-mcp] v${HUB_VERSION} stdio ready (hub ${config.host}:${config.port})\n`
+    `[browser-pilot-mcp] v${HUB_VERSION} stdio ready (hub ${config.host}:${config.port}, audit=${auditHook.describe()})\n`
   );
 
   if (!config.noSpawn) {

@@ -156,6 +156,7 @@ test('MCP stdio server end-to-end tool calls over BridgeHub + Mock Extension WS'
     'browser_select_tab',
     'browser_snapshot',
     'browser_type',
+    'browser_upload_file',
     'browser_wait',
   ]);
 

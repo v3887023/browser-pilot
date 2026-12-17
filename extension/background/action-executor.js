@@ -519,9 +519,10 @@ export async function waitAction(params = {}) {
 
   while (Date.now() < deadline) {
     try {
+      const docsHelper = `(() => { const ds=[document], s=new Set([document]); const w=(d)=>{ try{ for(const f of d.querySelectorAll('iframe,frame')){ try{ if(f.contentDocument && !s.has(f.contentDocument)){ s.add(f.contentDocument); ds.push(f.contentDocument); w(f.contentDocument); } }catch{} } }catch{} }; w(document); return ds; })()`;
       if (params.text) {
         const res = await sendCdp(tabId, 'Runtime.evaluate', {
-          expression: `Boolean(document.body && document.body.innerText.includes(${JSON.stringify(params.text)}))`,
+          expression: `${docsHelper}.some(d => Boolean(d.body && d.body.innerText.includes(${JSON.stringify(params.text)})))`,
           returnByValue: true,
         });
         if (res?.result?.value === true) {
@@ -530,7 +531,7 @@ export async function waitAction(params = {}) {
       }
       if (params.selector) {
         const res = await sendCdp(tabId, 'Runtime.evaluate', {
-          expression: `Boolean(document.querySelector(${JSON.stringify(params.selector)}))`,
+          expression: `(() => { document.querySelector(${JSON.stringify(params.selector)}); return ${docsHelper}.some(d => Boolean(d.querySelector(${JSON.stringify(params.selector)}))); })()`,
           returnByValue: true,
         });
         if (res?.exceptionDetails) {
@@ -542,7 +543,7 @@ export async function waitAction(params = {}) {
       }
       if (params.goneText) {
         const res = await sendCdp(tabId, 'Runtime.evaluate', {
-          expression: `document.readyState !== 'loading' && Boolean(document.body) && !document.body.innerText.includes(${JSON.stringify(params.goneText)})`,
+          expression: `document.readyState !== 'loading' && Boolean(document.body) && !${docsHelper}.some(d => Boolean(d.body && d.body.innerText.includes(${JSON.stringify(params.goneText)})))`,
           returnByValue: true,
         });
         if (res?.result?.value === true) {
@@ -551,7 +552,7 @@ export async function waitAction(params = {}) {
       }
       if (params.goneSelector) {
         const res = await sendCdp(tabId, 'Runtime.evaluate', {
-          expression: `!document.querySelector(${JSON.stringify(params.goneSelector)})`,
+          expression: `(() => { document.querySelector(${JSON.stringify(params.goneSelector)}); return !${docsHelper}.some(d => Boolean(d.querySelector(${JSON.stringify(params.goneSelector)}))); })()`,
           returnByValue: true,
         });
         if (res?.exceptionDetails) {

@@ -9,12 +9,14 @@ import {
   detachAll,
   detachClientTabs,
   detachTab,
+  ensureAttached,
   getAttachedTabIds,
   handleDebuggerEvent,
   isPilotFaviconUrl,
   isTabDetaching,
   markTabDetaching,
   registerOverlayPort,
+  sendCdp,
   sendOverlayMessage,
   sweepIdleTabs,
   updateBadge,
@@ -144,6 +146,34 @@ async function dispatchRpc(method, params) {
       return await evalAction(params);
     case 'action.batch':
       return await batchAction(params);
+    case 'debugger.javascriptDialog': {
+      const targetTabId = params?.tabId;
+      const attachedIds = await getAttachedTabIds();
+      if (!attachedIds.has(targetTabId)) {
+        try {
+          await chrome.debugger.attach({ tabId: targetTabId }, '1.3');
+        } catch (err) {
+          if (!String(err?.message || err).includes('Another debugger is already attached')) throw err;
+        }
+      }
+      await sendCdp(targetTabId, 'Page.handleJavaScriptDialog', {
+        accept: Boolean(params?.accept),
+      });
+      return { handled: true, tabId: targetTabId };
+    }
+    case 'debugger.cdp': {
+      const targetTabId = params?.tabId;
+      const attachedIds = await getAttachedTabIds();
+      if (!attachedIds.has(targetTabId)) {
+        try {
+          await chrome.debugger.attach({ tabId: targetTabId }, '1.3');
+        } catch (err) {
+          if (!String(err?.message || err).includes('Another debugger is already attached')) throw err;
+        }
+      }
+      const cdpResult = await sendCdp(targetTabId, params?.method, params?.params || {});
+      return { result: cdpResult };
+    }
     default:
       throw new Error(`Unknown RPC method: ${method}`);
   }
