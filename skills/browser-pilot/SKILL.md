@@ -35,12 +35,12 @@ a smooth visual cursor overlay, and token-efficient `@eN` accessibility snapshot
        "returnSnapshot": true
      }
      ```
-5. **Wait on real conditions, not arbitrary `waitMs: 1500+` guesses — and NEVER exit on an unverified empty table**:
+7. **Wait on real conditions, not arbitrary `waitMs: 1500+` guesses — and NEVER exit on an unverified empty table**:
    - After clicking Search/Query, use `wait` with concrete `goneText` (e.g. `{ "action": "wait", "goneText": "正在查询" }`), `goneSelector` (e.g. `".ant-spin-spinning"`), or `selector: "table tbody tr"` instead of guessing fixed `ms` delays. Do not blindly wait on generic `[aria-busy="true"]` without confirming it is an active spinner.
    - **Never** treat `tbody` having 0 rows as "no results" unless the page explicitly displays a visible empty-state message (e.g. `"暂无数据"`, `"暂无议题"`, `"No results"`) OR you have waited via `browser_wait({ selector: "table tbody tr", timeoutMs: 8000 })` / confirmed the query finished. Only call `browser_release` after verifying the final rendered results.
-6. **Keep `browser_eval` concise**:
+8. **Keep `browser_eval` concise**:
    - Extract only the exact table rows/fields you need (e.g., `rows.slice(0, 20)`). Never return `document.body.innerText` dumps that overflow output limits.
-7. **Always release when done**:
+9. **Always release when done**:
    - Call `browser_release({ tabId })` as your final browser action so the glowing overlay fades out and `chrome.debugger` detaches immediately.
 
 ## Quick Tool Reference

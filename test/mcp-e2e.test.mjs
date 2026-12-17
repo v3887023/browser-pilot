@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
@@ -159,6 +160,10 @@ test('MCP stdio server end-to-end tool calls over BridgeHub + Mock Extension WS'
     'browser_upload_file',
     'browser_wait',
   ]);
+
+  const skillText = fs.readFileSync(path.resolve(__dirname, '../skills/browser-pilot/SKILL.md'), 'utf8');
+  const documentedNames = [...skillText.matchAll(/^- `(browser_[a-z0-9_]+)\(/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(documentedNames, names);
 
   const tabsRes = await client.callTool({ name: 'browser_list_tabs', arguments: {} });
   assert.match(tabsRes.content[0].text, /tabId=42/);
