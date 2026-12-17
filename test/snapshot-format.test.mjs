@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSnapshot, diffSnapshot } from '../server/snapshot-format.mjs';
+import { findUniqueMatchingNode } from '../extension/shared/snapshot-core.js';
 
 const SAMPLE_NODES = [
   { nodeId: '1', role: { value: 'RootWebArea' }, name: { value: 'Example App' } },
@@ -179,4 +180,30 @@ test('diffSnapshot outputs concise +/- changes and falls back when major changes
   );
   const shiftedDiff = diffSnapshot(prev.items, shifted);
   assert.match(shiftedDiff, /Diff: \+5 added, -4 removed|@e1 \[button\] "OK"/);
+});
+
+test('findUniqueMatchingNode safely rebinds unique or foreground-unique nodes and rejects ambiguity', () => {
+  const uniqueNodes = [
+    { nodeId: '1', role: { value: 'button' }, name: { value: '确定' }, backendDOMNodeId: 101 },
+  ];
+  assert.deepEqual(
+    findUniqueMatchingNode(uniqueNodes, { role: 'button', name: '确定' }),
+    { backendDOMNodeId: 101, role: 'button', name: '确定' }
+  );
+
+  const fgBeatsBgNodes = [
+    { nodeId: '1', role: { value: 'button' }, name: { value: '确定' }, backendDOMNodeId: 201 },
+    { nodeId: '2', role: { value: 'dialog' }, name: { value: '选择时间' }, childIds: ['3'] },
+    { nodeId: '3', role: { value: 'button' }, name: { value: '确定' }, backendDOMNodeId: 202 },
+  ];
+  assert.deepEqual(
+    findUniqueMatchingNode(fgBeatsBgNodes, { role: 'button', name: '确定' }),
+    { backendDOMNodeId: 202, role: 'button', name: '确定' }
+  );
+
+  const ambiguousNodes = [
+    { nodeId: '1', role: { value: 'button' }, name: { value: '确定' }, backendDOMNodeId: 301 },
+    { nodeId: '2', role: { value: 'button' }, name: { value: '确定' }, backendDOMNodeId: 302 },
+  ];
+  assert.equal(findUniqueMatchingNode(ambiguousNodes, { role: 'button', name: '确定' }), null);
 });

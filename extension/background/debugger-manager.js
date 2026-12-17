@@ -553,8 +553,26 @@ async function ensureAttachedImpl(tabId, { clientId } = {}) {
   return tab;
 }
 
+const BACKGROUND_SKIP_OVERLAY_ACTIONS = new Set([
+  'moveAndClick',
+  'hover',
+  'showStatus',
+  'highlightInput',
+  'clearHighlight',
+  'setVisibility',
+]);
+
 export async function sendOverlayMessage(tabId, payload) {
   const message = { channel: 'browser-pilot-overlay', ...payload };
+  if (BACKGROUND_SKIP_OVERLAY_ACTIONS.has(payload?.action)) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab && tab.active === false) {
+      if (payload.action === 'setVisibility') {
+        chrome.tabs.sendMessage(tabId, message).catch(() => {});
+      }
+      return { ok: true, skipped: true, reason: 'background_tab' };
+    }
+  }
   try {
     const res = await withTimeout(chrome.tabs.sendMessage(tabId, message), 1500, { ok: false, skipped: true });
     if (res && res.skipped) return res;

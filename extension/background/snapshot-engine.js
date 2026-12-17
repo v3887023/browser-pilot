@@ -1,4 +1,4 @@
-import { buildSnapshot, diffSnapshot } from '../shared/snapshot-core.js';
+import { buildSnapshot, diffSnapshot, findUniqueMatchingNode } from '../shared/snapshot-core.js';
 import { ensureAttached, isTabNetworkIdle, sendCdp, sendOverlayMessage } from './debugger-manager.js';
 import { resolveTargetTabId } from './tab-manager.js';
 
@@ -108,15 +108,38 @@ export async function resolveRefTarget(tabId, rawRef) {
     );
   }
 
-  const info = refMap[ref];
+  let info = refMap[ref];
   try {
     await sendCdp(tabId, 'DOM.scrollIntoViewIfNeeded', {
       backendNodeId: info.backendDOMNodeId,
     });
   } catch {
-    throw new Error(
-      `Element ${ref} ("${info.name || info.role}") is no longer attached to the DOM. Run browser_snapshot again.`
-    );
+    let rebound = null;
+    if (info.name) {
+      try {
+        const axRes = await sendCdp(tabId, 'Accessibility.getFullAXTree');
+        const match = findUniqueMatchingNode(axRes?.nodes || [], {
+          role: info.role,
+          name: info.name,
+        });
+        if (match) {
+          await sendCdp(tabId, 'DOM.scrollIntoViewIfNeeded', {
+            backendNodeId: match.backendDOMNodeId,
+          });
+          rebound = match;
+        }
+      } catch {
+        // Fall through to standard detached error
+      }
+    }
+    if (!rebound) {
+      throw new Error(
+        `Element ${ref} ("${info.name || info.role}") is no longer attached to the DOM. Run browser_snapshot again.`
+      );
+    }
+    info = { ...info, backendDOMNodeId: rebound.backendDOMNodeId };
+    refMap[ref] = info;
+    await chrome.storage.session.set({ [key]: refMap }).catch(() => {});
   }
 
   let rect = null;

@@ -363,3 +363,39 @@ export function diffSnapshot(prevItems = [], nextSnapshot, options = {}) {
   }
   return out.join('\n');
 }
+
+/**
+ * Find a unique matching AX node by (role, name) when a stored ref detached during partial DOM re-render.
+ * Prefers foreground popup/dialog nodes; returns null if absent or ambiguous.
+ */
+export function findUniqueMatchingNode(axNodes = [], { role = '', name = '' } = {}) {
+  const targetRole = String(role || '').trim().toLowerCase();
+  const targetName = cleanText(name, 140);
+  if (!targetRole || !targetName) return null;
+
+  const foregroundIds = computeForegroundNodeIds(axNodes);
+  const fgMatches = [];
+  const allMatches = [];
+
+  for (const node of axNodes) {
+    if (!node || node.ignored) continue;
+    const nodeRole = (node.role?.value || '').toLowerCase();
+    if (nodeRole !== targetRole) continue;
+    if (!Number.isInteger(node.backendDOMNodeId)) continue;
+    const nodeName = cleanText(node.name?.value, 140);
+    if (nodeName !== targetName) continue;
+
+    allMatches.push(node);
+    if (foregroundIds.has(node.nodeId)) {
+      fgMatches.push(node);
+    }
+  }
+
+  if (fgMatches.length === 1) {
+    return { backendDOMNodeId: fgMatches[0].backendDOMNodeId, role: targetRole, name: targetName };
+  }
+  if (fgMatches.length === 0 && allMatches.length === 1) {
+    return { backendDOMNodeId: allMatches[0].backendDOMNodeId, role: targetRole, name: targetName };
+  }
+  return null;
+}
