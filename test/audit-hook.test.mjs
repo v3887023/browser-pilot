@@ -654,3 +654,41 @@ test('action.fill records marker.box_pct and browser_fill on @fN skips internal 
   assert.equal(entries[1].marker.kind, 'type');
   assert.equal(entries[1].post_frame_file, undefined);
 });
+
+test('large action.scroll stops early when scrollY stops advancing at bottom', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-scroll-stop-'));
+  const ctrlPath = path.join(dir, 'audit-control.json');
+  const logPath = path.join(dir, 'browser_actions.jsonl');
+  fs.writeFileSync(
+    ctrlPath,
+    JSON.stringify({ enabled: true, run_id: 'run-scroll-stop-1', log_path: logPath, capture_frames: true }),
+    'utf8'
+  );
+  const hook = createAuditHook(['node', 'mcp-server.mjs'], { BROWSER_PILOT_AUDIT_CONTROL: ctrlPath });
+  let scrollCalls = 0;
+  let shotCalls = 0;
+  const fakeBridge = {
+    async call(method) {
+      if (method === 'action.scroll') {
+        scrollCalls += 1;
+        return { tabId: 1, scrollX: 0, scrollY: 11039 };
+      }
+      if (method === 'action.screenshot') {
+        shotCalls += 1;
+        return { tabId: 1, data: Buffer.from(`FAKEJPEG_${shotCalls}`).toString('base64'), mimeType: 'image/jpeg' };
+      }
+      return {};
+    },
+  };
+  const bridged = hook.wrapBridge(fakeBridge);
+  const wrappedScroll = hook.wrap('browser_scroll', async (args) => {
+    await bridged.call('action.scroll', args, 30000);
+    return { content: [{ type: 'text', text: 'Scrolled' }] };
+  });
+
+  await wrappedScroll({ tabId: 1, direction: 'down', amount: 10000 });
+  assert.equal(scrollCalls, 2);
+  assert.equal(shotCalls, 1);
+  const entry = JSON.parse(fs.readFileSync(logPath, 'utf8').trim());
+  assert.equal(entry.extra_frames.length, 1);
+});

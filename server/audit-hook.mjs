@@ -495,6 +495,8 @@ export function createAuditHook(argv = process.argv, env = process.env) {
         const baseAmt = Math.floor(total / n);
         let rem = total - baseAmt * n;
         let lastData = null;
+        let prevScroll = null;
+        let prevFrameData = null;
         for (let ci = 0; ci < n; ci += 1) {
           const amt = baseAmt + (rem > 0 ? 1 : 0);
           if (rem > 0) rem -= 1;
@@ -504,8 +506,22 @@ export function createAuditHook(argv = process.argv, env = process.env) {
             { ...params, amount: amt, returnSnapshot: isLast ? params.returnSnapshot : false },
             timeoutMs
           );
+          const hasScrollCoords = typeof lastData?.scrollX === "number" && typeof lastData?.scrollY === "number";
+          if (
+            hasScrollCoords &&
+            prevScroll &&
+            (prevScroll.x > 0 || prevScroll.y > 0) &&
+            lastData.scrollX === prevScroll.x &&
+            lastData.scrollY === prevScroll.y
+          ) {
+            break;
+          }
           const post = await capturePostFrame(rawCall, lastData?.tabId ?? params?.tabId, false);
+          if (post?.data && prevFrameData && post.data.length > 64 && post.data === prevFrameData) {
+            break;
+          }
           if (post?.data) {
+            prevFrameData = post.data;
             const frameFile = saveFrameBytes(logPath, post.data, "jpg", `${toolName}_scroll`);
             if (frameFile) {
               ctx.extraFrames.push({
@@ -517,6 +533,9 @@ export function createAuditHook(argv = process.argv, env = process.env) {
                 },
               });
             }
+          }
+          if (hasScrollCoords) {
+            prevScroll = { x: lastData.scrollX, y: lastData.scrollY };
           }
         }
         return lastData;
@@ -562,6 +581,7 @@ export function createAuditHook(argv = process.argv, env = process.env) {
             chunks = merged;
           }
           let lastData = null;
+          let prevFrameData = null;
           for (let ci = 0; ci < chunks.length; ci += 1) {
             const chunk = chunks[ci];
             const isLast = ci === chunks.length - 1;
@@ -571,7 +591,23 @@ export function createAuditHook(argv = process.argv, env = process.env) {
               timeoutMs
             );
             const post = await capturePostFrame(rawCall, lastData?.tabId ?? params?.tabId, false);
+            if (post?.data && prevFrameData && post.data.length > 64 && post.data === prevFrameData) {
+              if (params.returnSnapshot !== false && !isLast && !lastData?.snapshotText) {
+                try {
+                  const snap = await rawCall("page.snapshot", {
+                    tabId: lastData?.tabId ?? params?.tabId,
+                    diff: Boolean(params?.diff),
+                    filter: params?.snapshotFilter,
+                    maxElements: params?.maxElements,
+                  }, 20000);
+                  const snapText = typeof snap?.text === "string" ? snap.text : null;
+                  if (snapText) lastData = { ...lastData, snapshotText: snapText };
+                } catch {}
+              }
+              break;
+            }
             if (post?.data) {
+              prevFrameData = post.data;
               const frameFile = saveFrameBytes(logPath, post.data, "jpg", `${toolName}_scroll`);
               if (frameFile) {
                 const dir = chunk[0]?.direction;
